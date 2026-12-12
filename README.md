@@ -55,53 +55,133 @@ Aturan jaring pengaman:
 
 ## Instalasi
 
-### Cepat (rekomendasi)
+OTF adalah plugin server OpenCode. Ada **tiga cara** memasang — pilih **satu**
+saja. Jangan dicampur: plugin yang sama terdaftar dua kali membuat hook-nya
+berjalan dobel.
+
+### Prasyarat
+
+- OpenCode sudah terpasang dan bisa dijalankan (`opencode --version`)
+- `git` terpasang (untuk Cara 1 & 2)
+- Koneksi internet saat instalasi pertama
+
+Tidak perlu Node/npm untuk pemakaian normal — plugin berjalan di runtime
+OpenCode dan modul `@opencode/plugin`-nya disediakan OpenCode. Node ≥22
+hanya dibutuhkan kalau kamu mau menjalankan test/typecheck dari source code.
+
+### Cara 1 — Installer satu perintah (disarankan)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/MinatoAka/otf/main/install.sh | sh
 ```
 
-Installer men-clone repo ini ke direktori plugin global
-(`~/.config/opencode/plugins/otf`, atau `$XDG_CONFIG_HOME/opencode/plugins/otf`),
-yang otomatis ditemukan OpenCode saat startup — tidak perlu edit config.
-Sesudahnya buka OpenCode (atau `/reload`) dan verifikasi dengan
-`opencode plugin list` (harus ada baris `otf`).
+Yang dilakukan installer:
 
-Variabel yang bisa diatur: `OTF_DIR` (tujuan), `OTF_REF` (branch/tag, default
-`main`), `OTF_REPO_URL`. Update: jalankan lagi perintah yang sama.
-Hapus instalasi:
+1. Men-clone repo ini (branch `main`) ke
+   `~/.config/opencode/plugins/otf` — mengikuti `$XDG_CONFIG_HOME` bila diset.
+2. Folder itu otomatis ditemukan OpenCode setiap startup, jadi **tidak perlu
+   edit config sama sekali**.
+3. Tidak menjalankan `npm install` apa pun.
+
+Didukung di Linux, macOS, dan Termux. Di Windows pakai WSL2 untuk cara ini,
+atau langsung ke Cara 2.
+
+### Cara 2 — Clone manual + daftarkan di config
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/MinatoAka/otf/main/install.sh | sh -s -- --uninstall
+git clone https://github.com/MinatoAka/otf.git ~/otf
 ```
 
-### Manual via config
-
-Daftarkan sebagai plugin lokal di `opencode.json(c)`:
+Lalu buka config global OpenCode
+(`~/.config/opencode/opencode.json(c)`; di Windows:
+`%USERPROFILE%\.config\opencode\opencode.jsonc`) dan tambahkan:
 
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
     {
-      "package": "/path/ke/otf",
-      "options": {
-        "mode": "safe"
-      }
+      "package": "/home/kamu/otf",
+      "options": { "mode": "safe" }
     }
   ]
 }
 ```
 
-Plugin ini juga bisa dimuat lewat mekanisme shortcut: letakkan direktori ini
-di `~/.config/opencode/plugins/` (global) atau `.opencode/plugins/` (per
-proyek), maka OpenCode menemukannya lewat `package.json` + `exports`.
+Ganti `/home/kamu/otf` dengan path absolut folder hasil clone — JSON tidak
+mengenal `~`. Kalau key `plugins` sudah ada, tambahkan entri baru ke array
+yang sama, jangan menimpanya.
 
-Mematikan plugin dari config yang lebih spesifik:
+Perubahan config diterapkan live, tetapi plugin baru dimuat setelah
+`/reload` di TUI atau membuka sesi `opencode` baru.
 
-```jsonc
-{ "plugins": ["-otf"] }
+### Cara 3 — Taruh di direktori plugins (tanpa installer, tanpa config)
+
+Hasil akhirnya sama dengan Cara 1, dikerjakan manual:
+
+```bash
+git clone https://github.com/MinatoAka/otf.git ~/.config/opencode/plugins/otf
 ```
+
+Direktori `~/.config/opencode/plugins/<nama>/` yang berisi `package.json`
+beserta `exports`-nya otomatis ditemukan OpenCode. Jangan sekalian
+mendaftarkan path yang sama lewat Cara 2.
+
+### Verifikasi instalasi
+
+```bash
+opencode plugin list
+```
+
+Harus muncul baris seperti ini (kolom SOURCE menyesuaikan lokasimu):
+
+```text
+ID   VERSION  SOURCE
+otf  local    /home/kamu/.config/opencode/plugins/otf
+```
+
+Lalu di sesi OpenCode, minta model menjalankan `seq 1 300`. Output yang
+sampai ke model akan terpotong head+tail dan diakhiri penanda
+`[otf] hemat ...%` — itu tanda OTF bekerja.
+
+Catatan: OTF hanya memproses output tool `shell` dari model. Perintah manual
+`!seq 1 300` yang diketik sendiri di TUI **tidak** kena kompresi (jalur itu
+memakai domain shell terpisah) — itu perilaku normal, bukan tanda gagal pasang.
+
+### Update
+
+- Cara 1: jalankan lagi perintah `curl ... | sh` — installer akan
+  fast-forward pull ke versi terbaru.
+- Cara 2 & 3: `git -C <folder-otf> pull --ff-only`, lalu `/reload` atau
+  buka sesi baru.
+
+### Uninstall / mematikan sementara
+
+- **Cara 1:** `curl -fsSL https://raw.githubusercontent.com/MinatoAka/otf/main/install.sh | sh -s -- --uninstall`
+  (menghapus folder instalasi; lalu `/reload` atau restart OpenCode)
+- **Cara 2:** hapus entri `otf` dari array `plugins` di config — folder
+  clone boleh dibiarkan atau dihapus manual.
+- **Cara 3:** hapus folder `otf` dari direktori plugins.
+- **Semua cara, tanpa uninstall:** tambahkan `"-otf"` ke array `plugins`
+  di config yang lebih spesifik (mis. config proyek) untuk menonaktifkan OTF
+  di sana saja.
+
+### Troubleshooting
+
+| Masalah | Penyebab paling mungkin | Solusi |
+|---|---|---|
+| `otf` tidak muncul di `opencode plugin list` | Path salah, folder tidak berisi `package.json` + `src/index.ts`, atau config belum dimuat ulang | Periksa path di config / isi folder, lalu `/reload` atau restart OpenCode |
+| Installer: `git tidak ditemukan` | Git belum terpasang | Pasang git (`apt install git`, `brew install git`, `pkg install git` di Termux), lalu ulangi |
+| Installer: folder tujuan sudah ada | Ada instalasi lama non-git di lokasi yang sama | Hapus manual, jalankan dengan `--force`, atau set `OTF_DIR` ke lokasi lain |
+| `curl` balas 404 | URL salah ketik atau tidak ada koneksi | Salin persis: `https://raw.githubusercontent.com/MinatoAka/otf/main/install.sh` |
+| Output `!cmd` manual tidak terkompresi | Jalur `session.shell` memang tidak melewati hook OTF | Normal. Uji lewat perintah ke model, mis. "jalankan `seq 1 300`" |
+| Muncul dua baris/kompresi dobel | OTF terpasang lewat dua cara sekaligus | Pilih satu cara instalasi, hapus pendaftaran yang lain |
+| Di Windows `curl \| sh` tidak jalan | Installer memakai shell POSIX | Pakai WSL2 untuk Cara 1, atau Cara 2 |
+
+Kalau plugin gagal dimuat, lognya ada di
+`~/.local/share/opencode/log/opencode.log` — cari baris `loading plugin`
+dan nama `otf` di sekitar waktu error. Variabel installer yang tersedia:
+`OTF_DIR` (tujuan), `OTF_REF` (branch/tag, default `main`), `OTF_REPO_URL`.
 
 ## Opsi
 
