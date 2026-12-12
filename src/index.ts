@@ -1,0 +1,135 @@
+import { Plugin } from "@opencode/plugin"
+import { compressShellOutput, extractCommand, resolveOptions } from "./filters.ts"
+
+// OTF (OpenCode Token Filter): plugin yang memangkas output terlalu panjang sebelum masuk konteks LLM.
+// Implementasi native TypeScript: tidak ada binary eksternal dan tidak ada
+// command yang di-rewrite — output tool `shell`
+// dikompresi setelah eksekusi (execute.after), error selalu dipertahankan.
+
+const commandsByCall = new Map<string, string>()
+
+function remember(id: unknown, command: string) {
+  if (!command) return
+  commandsByCall.set(String(id), command)
+  // cegah kebocoran memori bila call tidak pernah mencapai execute.after
+  if (commandsByCall.size > 500) {
+    const oldest = commandsByCall.keys().next().value
+    if (oldest) commandsByCall.delete(oldest)
+  }
+}
+
+function take(id: unknown): string | undefined {
+  const key = String(id)
+  const value = commandsByCall.get(key)
+  commandsByCall.delete(key)
+  return value
+}
+
+/** Baca teks utama result tool; hanya bentuk yang aman untuk diganti yang diproses. */
+function readResultText(result: unknown): string | undefined {
+  if (!result || typeof result !== "object") return undefined
+  const r = result as { output?: unknown; content?: unknown }
+  if (typeof r.output === "string") return r.output
+  if (typeof r.content === "string") return r.content
+  if (Array.isArray(r.content)) {
+    const texts = r.content.filter(
+      (part): part is { type: "text"; text: string } =>
+        !!part && typeof part === "object" && (part as { type?: unknown }).type === "text" && typeof (part as { text?: unknown }).text === "string",
+    )
+    // hanya kompres bila seluruh isi adalah teks
+    if (texts.length > 0 && texts.length === r.content.length) return texts.map((p) => p.text).join("\n")
+  }
+  return undefined
+}
+
+function withResultText(result: unknown, text: string): Record<string, unknown> {
+  const r = result as Record<string, unknown>
+  const next: Record<string, unknown> = { ...r }
+  if (typeof r.output === "string") next.output = text
+  else if (typeof r.content === "string") next.content = text
+  else if (Array.isArray(r.content)) next.content = [{ type: "text", text }]
+  return next
+}
+
+export default {
+  ...Plugin.define({
+    id: "otf",
+    async setup(ctx) {
+      const options = resolveOptions(ctx.options as Record<string, unknown>)
+      console.log(
+        `[otf] aktif (mode=${options.mode}, tools=${options.tools.join(",")}, maxLines=${options.maxLines})`,
+      )
+      if (!options.enabled) return
+
+      await ctx.tool.hook("execute.before", (event) => {
+        if (!options.tools.includes(event.tool)) return
+        remember(event.id, extractCommand(event.input))
+      })
+
+      await ctx.tool.hook("execute.after", (event) => {
+        const command = take(event.id) ?? extractCommand(event.input)
+        try {
+          if (event.status !== "completed") return
+          if (!options.tools.includes(event.tool)) return
+          if (!command) return
+
+          const text = readResultText(event.result)
+          if (text === undefined) return
+
+          const res = compressShellOutput(command, text, ctx.options as Record<string, unknown>, "completed")
+          if (!res.changed) return
+
+          const next = withResultText(event.result, res.output)
+          const prevMeta =
+            event.result && typeof event.result === "object" && "metadata" in event.result
+              ? ((event.result as { metadata?: Record<string, unknown> }).metadata ?? {})
+              : {}
+          next.metadata = {
+            ...prevMeta,
+            otf: {
+              reason: res.reason,
+              beforeChars: res.beforeChars,
+              afterChars: res.afterChars,
+              savedPercent: res.savedPercent,
+            },
+          }
+          event.result = next as typeof event.result
+        } catch (err) {
+          // jangan pernah gagalkan tool call hanya karena kompresi gagal
+          commandsByCall.delete(String(event.id))
+          console.error("[otf] kompresi dilewati karena error:", err)
+        }
+      })
+    },
+  }),
+
+  // Dukungan OpenCode V1 dari entrypoint yang sama (V2 mengabaikan `server()`).
+  async server() {
+    const hooks: Record<string, (input: any, output: any) => Promise<void>> = {
+      "tool.execute.before": async (input: any, output: any) => {
+        remember(input?.callID ?? input?.id, extractCommand(output?.args ?? input?.args))
+      },
+      "tool.execute.after": async (input: any, output: any) => {
+        const command = take(input?.callID ?? input?.id) ?? extractCommand(output?.args)
+        try {
+          if (!command || typeof output?.output !== "string") return
+          const res = compressShellOutput(command, output.output, {}, "completed")
+          if (!res.changed) return
+          output.output = res.output
+          output.metadata = {
+            ...(output.metadata ?? {}),
+            otf: {
+              reason: res.reason,
+              beforeChars: res.beforeChars,
+              afterChars: res.afterChars,
+              savedPercent: res.savedPercent,
+            },
+          }
+        } catch (err) {
+          console.error("[otf] kompresi dilewati karena error:", err)
+        }
+      },
+    }
+    return hooks
+  },
+}
