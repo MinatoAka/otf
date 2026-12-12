@@ -6,6 +6,7 @@
 [![OpenCode Plugin](https://img.shields.io/badge/OpenCode-plugin%20server-blueviolet)](https://opencode.ai/docs/build/plugins)
 [![Node.js](https://img.shields.io/github/package-json/engines/node/MinatoAka/otf)](package.json)
 ![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Termux-lightgrey)
+[![Support via Saweria](https://img.shields.io/badge/Support-Saweria-orange)](https://saweria.co/AKaAturDompet)
 
 Plugin server OpenCode (V2, dengan shim V1) yang memangkas output tool `shell`
 sebelum masuk ke konteks LLM. Setiap format output diperlakukan sesuai
