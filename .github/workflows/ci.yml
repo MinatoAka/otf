@@ -8,11 +8,21 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      # Repo ini memakai object-format sha256; actions/checkout gagal
+      # fetch-by-SHA di repo seperti ini ("couldn't find remote ref"),
+      # jadi kode diambil sebagai tarball per-commit dari GitHub.
+      - name: Download source
+        run: |
+          mkdir -p src-checkout
+          curl -fsSL "https://github.com/${{ github.repository }}/archive/${{ github.sha }}.tar.gz" | tar xz --strip-components=1 -C src-checkout
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
           cache: npm
-      - run: npm ci
-      - run: npm test
-      - run: npm run typecheck
+          cache-dependency-path: src-checkout/package-lock.json
+      - working-directory: src-checkout
+        run: npm ci
+      - working-directory: src-checkout
+        run: npm test
+      - working-directory: src-checkout
+        run: npm run typecheck
