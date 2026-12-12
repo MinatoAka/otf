@@ -49,33 +49,107 @@ plugin, jadi footer selalu mengikuti keadaan terkini tanpa perlu refresh.
 > TUI-nya. Tanpa restart, footer bisa belum muncul walaupun kompresinya
 > sendiri sudah jalan.
 
-## Mode aman (default)
+## Mode safe vs aggressive
 
-Prinsipnya: **baris error tidak pernah dibuang**. Yang dipadatkan hanya:
+OTF punya dua mode, diatur lewat opsi `mode` (default `"safe"`; nilai lain
+selain `"aggressive"` selalu dianggap `"safe"`):
 
-| Kategori | Yang diringkas |
-|---|---|
-| `go test` | Hasil per paket/test yang lulus → satu baris ringkasan (`✓ go test lulus — 12 paket ok, 84 test pass, total 3.21s`). Kegagalan dan detailnya utuh. |
-| `cargo test` | Baris `test ... ok` → hitungan; bagian `failures:` dan `test result:` dipertahankan. |
-| `npm test` / jest / vitest / mocha / `bun test` | Baris `✓`/`PASS` per test → hitungan; ringkasan `Test Suites:`/`Tests:` dipertahankan. |
-| `pytest` | Progress titik-titik dan baris `PASSED` → hitungan; bagian `FAILED`/`ERROR` utuh. |
-| `git status` | Format panjang → ringkasan per kategori (staged/unstaged/untracked) per branch; semua baris hint `(use ...)` dibuang. |
-| `git log` | `--oneline` dipotong di 30 commit; format biasa → hash + subjek saja. |
-| `git diff` | Baris konteks tak berubah di luar 2 baris sekitar perubahan disembunyikan per hunk. |
-| build (`cargo build`, `go build`, `npm run build`, `tsc`, `make`) | Baris progress (`Compiling ...`, spinner, dsb.) yang massal dibuang; warning/error utuh. |
-| shell lain (generik) | ANSI dibuang, `\r` progress dinormalkan, duplikat berurutan ≥3 jadi `×N`, baris kosong berlebih dirapikan, lalu bila > `maxLines` dipotong head+tail dengan penanda — baris error di bagian tengah diselamatkan. |
+```jsonc
+"options": { "mode": "aggressive" }   // atau "safe"
+```
 
-Aturan jaring pengaman:
+**Kedua mode tidak mengubah prompt, input tool, atau command yang dijalankan.**
+Command dieksekusi persis seperti aslinya; kompresi hanya terjadi *setelah*
+eksekusi, pada teks hasil tool yang dibaca model. Perbedaannya hanya soal
+seberapa jauh **output gagal** boleh dipotong.
 
-- Output kecil (< `minLines` dan < `minBytes`) tidak diubah sama sekali
-  (selain strip ANSI).
-- Hasil kompresi tidak pernah lebih panjang dari aslinya; kalau tidak hemat,
-  output asli yang dipakai.
-- Kegagalan (`exit code` ≠ 0 atau status error) pada command generik tidak
-  dipotong di ambang normal — baru dipotong bila sangat panjang, itupun baris
-  error beserta konteksnya diselamatkan.
-- Footer statistik `[otf] hemat 68% (8234→2611 char, go-test)` hanya ditambah
-  bila hematnya nyata (>150 char).
+### Yang sama di kedua mode
+
+- **Format khusus selalu diringkas dengan cara yang sama**, sukses maupun
+  gagal — mode tidak mengubah cara format-format ini bekerja:
+
+  | Kategori | Yang diringkas |
+  |---|---|
+  | `go test` | Hasil per paket/test yang lulus → satu baris ringkasan (`✓ go test lulus — 12 paket ok, 84 test pass, total 3.21s`). Kegagalan dan detailnya utuh. |
+  | `cargo test` | Baris `test ... ok` → hitungan; bagian `failures:` dan `test result:` dipertahankan. |
+  | `npm test` / jest / vitest / mocha / `bun test` | Baris `✓`/`PASS` per test → hitungan; ringkasan `Test Suites:`/`Tests:` dipertahankan. |
+  | `pytest` | Progress titik-titik dan baris `PASSED` → hitungan; bagian `FAILED`/`ERROR` utuh. |
+  | `git status` | Format panjang → ringkasan per kategori (staged/unstaged/untracked) per branch; semua baris hint `(use ...)` dibuang. |
+  | `git log` | `--oneline` dipotong di 30 commit; format biasa → hash + subjek saja. |
+  | `git diff` | Baris konteks tak berubah di luar 2 baris sekitar perubahan disembunyikan per hunk. |
+  | build (`cargo build`, `go build`, `npm run build`, `tsc`, `make`) | Baris progress (`Compiling ...`, spinner, dsb.) yang massal dibuang; warning/error utuh. |
+
+- **Pembersihan generik selalu berlaku** untuk output kandidat (≥ `minLines`
+  baris **atau** ≥ `minBytes` byte): ANSI dibuang, `\r` progress dinormalkan,
+  baris kosong berlebih dirapikan, duplikat berurutan ≥3 dijadikan `×N`, dan
+  baris sangat panjang (>4.000 char) dipotong jadi 2.000 char awal + 500 char
+  akhir dengan penanda. Baris noise (spinner, `Downloading ...`, `Get:`/`Hit:`
+  ala apt) hanya dibuang pada output **sukses** — pada output gagal baris
+  noise dipertahankan, supaya konteks kegagalannya tidak berubah.
+- **Output kecil tidak dipotong**: bila bukan format khusus dan berada di
+  bawah `minLines` **dan** `minBytes`, output diteruskan apa adanya selain
+  strip ANSI/`\r`.
+- **Jaring pengaman**: hasil kompresi tidak pernah lebih panjang dari
+  aslinya; kalau tidak hemat, output asli yang dipakai. Footer
+  `[otf] hemat 68% (8234→2611 char, go-test)` hanya ditambah bila hematnya
+  nyata (>150 char).
+- Output dianggap **gagal** bila status tool error, ada baris
+  `exit code` ≠ 0, atau (untuk command non-test) ada baris yang cocok dengan
+  pola error (`FAIL`, `panic:`, `error:`, `Traceback`, `AssertionError`,
+  `BUILD FAILED`, `fatal:`, `✗`, dst.).
+
+### Bedanya: pemotongan output gagal
+
+| Situasi | `"safe"` (default) | `"aggressive"` |
+|---|---|---|
+| Command generik **sukses** > `maxLines` | Dipotong head+tail (sama) | Dipotong head+tail (sama) |
+| Command generik **gagal**, panjangnya ≤ ambang | Tidak dipotong — hanya dibersihkan; ambangnya `max(4 × maxLines, 500)` baris | Dipotong bila > `maxLines` baris (ambang normal) |
+| Command generik **gagal**, sangat panjang | Dipotong head+tail seperti aggressive | Dipotong head+tail |
+| Format khusus **gagal**, hasil ringkasannya masih > `maxLines` | **Tidak** dipotong lagi — ringkasan dibiarkan utuh | Diteruskan ke pemotongan generik head+tail |
+| Format khusus sukses, masih > `maxLines` | Dipotong generik (sama) | Dipotong generik (sama) |
+
+Pemotongan selalu berbentuk **head+tail**: `headLines` baris awal dan
+`tailLines` baris akhir dipertahankan, tengahnya diganti penanda
+`… [otf] N baris dihilangkan dari total M baris …`.
+
+**Baris error di bagian tengah diselamatkan di kedua mode.** Saat
+pemotongan terjadi, baris-baris yang cocok dengan pola error di bagian
+tengah ikut disalin ke bawah penanda (kuota penyelamatan ±60 baris,
+termasuk konteks ±2 baris di sekitarnya untuk output gagal). Jadi mode
+aggressive tidak membuang baris error begitu saja — risikonya adalah konteks
+*non-error* di tengah (mis. urutan langkah sebelum gagal) yang hilang lebih
+awal, dan di output yang luar biasa panjang baris error di tengah yang
+jumlahnya jauh melampaui kuota penyelamatan bisa terlewat.
+
+### Contoh angka (dengan default `maxLines=120`, `headLines=60`, `tailLines=40`)
+
+- **`seq 1 300` (sukses, 300 baris):** kedua mode sama — 60 baris awal +
+  penanda 200 baris dihilangkan + 40 baris akhir.
+- **Script gagal 300 baris (exit code 1):** `safe` meneruskan ±300 baris
+  (hanya dibersihkan) karena ambangnya 500 baris; `aggressive` memotongnya
+  jadi 60 + penanda (+ baris error yang diselamatkan) + 40.
+- **Script gagal 600 baris:** kedua mode memotong — `safe` pun sudah melewati
+  ambang 500 barisnya.
+- **`go test` gagal dengan stack trace panjang:** ringkasan khususnya sama
+  di kedua mode. Bila ringkasannya masih >120 baris, `safe` membiarkannya
+  utuh, `aggressive` memotongnya lagi secara generik.
+- **Build gagal dengan ribuan baris `Compiling ...`:** baris progress-nya
+  dibuang oleh kompresi khusus build di **kedua** mode; mode hanya berpengaruh
+  bila sisa outputnya masih > `maxLines`.
+
+### Memilih mode
+
+- **`safe`** — rekomendasi umum, terutama saat debugging: konteks kegagalan
+  dipertahankan sejauh mungkin, hemat tetap besar karena baris sukses/progress
+  yang berulanglah yang diringkas.
+- **`aggressive`** — cocok untuk log CI/build yang panjang dan berulang,
+  output gagal yang rutin, atau saat budget token ketat. Kamu menerima risiko
+  konteks tengah hilang lebih cepat (baris error tetap diselamatkan dalam
+  kuota di atas).
+- Mode berinteraksi dengan opsi lain: ambang `safe` dihitung dari `maxLines`
+  (`max(4 × maxLines, 500)`, jadi menaikkan `maxLines` ke 200 membuat ambang
+  gagalnya 800 baris), dan `headLines`/`tailLines` menentukan berapa banyak
+  awal/akhir yang dipertahankan saat pemotongan terjadi di mode mana pun.
 
 ## Instalasi
 
@@ -216,7 +290,7 @@ Semua opsi opsional; default ditunjukkan di bawah.
 | Opsi | Default | Keterangan |
 |---|---|---|
 | `enabled` | `true` | `false` = plugin tidak mendaftar hook sama sekali. |
-| `mode` | `"safe"` | `"aggressive"` = pemotongan generik juga berlaku pada output gagal di ambang normal (baris error tetap diselamatkan). |
+| `mode` | `"safe"` | `"aggressive"` = output gagal dipotong di ambang normal `maxLines` (baris error tetap diselamatkan). Detail: [Mode safe vs aggressive](#mode-safe-vs-aggressive). |
 | `stripAnsi` | `true` | Buang escape sequence ANSI dari output. |
 | `stats` | `true` | Tambahkan footer `[otf] hemat ...%`. |
 | `minLines` | `25` | Output dengan baris kurang dari ini (dan byte kurang dari `minBytes`) diteruskan apa adanya. |
@@ -242,7 +316,7 @@ Semua opsi opsional; default ditunjukkan di bawah.
 
 ```bash
 npm install
-npm test          # 28 test: filter murni + wiring hook plugin (mock ctx V2/V1)
+npm test          # 29 test: filter murni + wiring hook plugin (mock ctx V2/V1)
 npm run typecheck # tsc --noEmit
 ```
 
