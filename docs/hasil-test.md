@@ -1,0 +1,169 @@
+# Hasil Test & Demo OTF
+
+Dokumentasi hasil pengujian OTF (OpenCode Token Filter), diperbarui
+12 Desember 2026. Semua angka di halaman ini berasal dari output asli —
+footer `[otf] hemat ...%` yang ditulis plugin itu sendiri, bukan hitungan manual.
+
+## Ringkasan hasil
+
+| Jenis pengujian | Hasil |
+|---|---|
+| Unit test filter kompresi (`test/filters.test.ts`) | ✅ 21/21 lolos |
+| Wiring hook plugin V2 + shim V1 dengan mock context (`test/plugin.test.ts`) | ✅ 7/7 lolos |
+| Typecheck (`npm run typecheck`) | ✅ bersih |
+| CI GitHub Actions (`npm ci` + test + typecheck) | ✅ passing — lihat badge CI di README / [daftar run](https://github.com/MinatoAka/otf/actions) |
+| Load di server OpenCode asli (V2.5.1) | ✅ terverifikasi, `opencode plugin list` menampilkan `otf` |
+| Demo live lewat tool `shell` sesi OpenCode | ✅ 5 skenario, di bawah |
+
+## Demo live di sesi OpenCode
+
+Kelima demo ini dijalankan sebagai tool call `shell` biasa di sesi OpenCode
+yang memasang OTF — jadi yang tampil di bawah adalah persis teks yang sampai
+ke LLM sebelum/sesudah kompresi.
+
+### 1. Output generik panjang — `seq 1 300`
+
+300 baris angka dipotong head+tail:
+
+```
+1
+2
+…
+60
+… [otf] 200 baris dihilangkan dari total 300 baris …
+261
+262
+…
+300
+[otf] hemat 65% (1092→383 char, generic-truncate)
+```
+
+### 2. `go test -v` semua lulus (40 test)
+
+Sebelum (2.103 char, pola berulang untuk tiap test):
+
+```
+=== RUN   TestKasus01
+--- PASS: TestKasus01 (0.00s)
+=== RUN   TestKasus02
+--- PASS: TestKasus02 (0.00s)
+… (40×)
+PASS
+ok  	demo2	0.012s
+```
+
+Sesudah kompresi — seluruh output:
+
+```
+✓ go test lulus — 1 paket ok, 40 test pass, total 0.01s
+[otf] hemat 97% (2103→55 char, go-test)
+```
+
+### 3. `go test -v` dengan 1 kegagalan — error tetap utuh
+
+Satu test sengaja dibuat gagal (`t.Fatal("sengaja gagal: angka 7 sial")`),
+39 test lain lulus. Output sesudah kompresi:
+
+```
+✗ go test gagal — 0 paket ok, 1 test gagal, 39 test pass
+    x_test.go:9: sengaja gagal: angka 7 sial
+--- FAIL: TestKasus07 (0.00s)
+FAIL
+FAIL	demo2	0.032s
+FAIL
+exit:1
+[otf] hemat 92% (2160→166 char, go-test)
+```
+
+Pesan error, posisi file:baris, dan semua baris `FAIL` dipertahankan —
+yang dibuang hanya 39 baris `--- PASS`.
+
+### 4. `git status` format panjang
+
+Dengan 1 file staged, 1 belum ter-stage, 1 untracked. Format panjang khas
+git berisi banyak baris hint `(use "git add" ...)` yang selalu sama.
+
+Sesudah kompresi:
+
+```
+git status — branch main
+staged (1):
+  staged.txt
+unstaged (1):
+  a.txt
+untracked (1):
+  untracked.txt
+[otf] hemat 74% (399→102 char, git-status)
+```
+
+### 5. Log duplikat berurutan (retry)
+
+100 baris identik `koneksi timeout, coba lagi...` menjadi satu baris:
+
+```
+koneksi timeout, coba lagi... ×100
+retry selesai: tetap gagal
+[otf] hemat 98% (3027→61 char, generic-cleanup)
+```
+
+## Tabel hemat
+
+| Skenario | Sebelum | Sesudah | Hemat | Alasan (dari footer plugin) |
+|---|---|---|---|---|
+| `seq 1 300` | 1.092 char | 383 char | 65% | `generic-truncate` |
+| `go test -v` 40 lulus | 2.103 char | 55 char | 97% | `go-test` |
+| `go test -v` 1 gagal, 39 lulus | 2.160 char | 166 char | 92% | `go-test` |
+| `git status` panjang | 399 char | 102 char | 74% | `git-status` |
+| Log retry 100 baris sama | 3.027 char | 61 char | 98% | `generic-cleanup` |
+
+Angka "sesudah" adalah ukuran ringkasan yang tidak masuk hitungan footer
+statistiknya sendiri (±50 char) — tetap orde yang sama.
+
+## Cara reproduksi
+
+Pasang OTF (lihat bagian Instalasi di README), lalu di sesi OpenCode minta
+model menjalankan command-command ini lewat tool shell:
+
+```bash
+seq 1 300
+```
+
+Demo `go test` (membuat modul dengan 40 test):
+
+```bash
+mkdir -p /tmp/otfdemo && printf 'module demo\ngo 1.22\n' > /tmp/otfdemo/go.mod
+printf 'package demo\n' > /tmp/otfdemo/x.go
+{ printf 'package demo\nimport "testing"\n'
+  for i in $(seq 1 40); do printf 'func TestKasus%02d(t *testing.T) {}\n' $i; done
+} > /tmp/otfdemo/x_test.go
+go test -v ./...   # jalankan dari /tmp/otfdemo
+```
+
+Demo duplikat:
+
+```bash
+for i in $(seq 1 100); do echo "koneksi timeout, coba lagi..."; done
+```
+
+Test otomatis (tanpa OpenCode):
+
+```bash
+npm test            # 28 test
+npm run typecheck   # tsc --noEmit
+```
+
+## Catatan proses pengujian
+
+- Demo live di atas melewati jalur tool `shell` model (`execute.before`/
+  `execute.after`) — jalur yang memang dikompresi OTF. Jalur `session.shell`
+  (`!cmd` manual di TUI) tidak melewati hook ini; lihat bagian
+  "Batasan yang diketahui" di README.
+- Pengujian turn LLM end-to-end memakai model lokal Ollama sempat dicoba,
+  tetapi perangkat pengujian hanya mampu memproses ±2,2 token/detik
+  (prefill), sehingga satu turn tidak selesai dalam batas waktu yang wajar.
+  Sebagai gantinya, wiring hook diuji dengan mock context V2/V1 yang
+  meniru persis bentuk event server, dan pemuatan plugin diverifikasi di
+  server OpenCode asli.
+- Output kecil (< 25 baris dan < 1.200 char) dan output gagal pada command
+  generik di bawah ambang panjang **tidak** diubah sama sekali — mode aman
+  memang begitu.

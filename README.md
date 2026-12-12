@@ -143,3 +143,6 @@ npm run typecheck # tsc --noEmit
 Tes integrasi lewat server asli: jalankan OpenCode dengan plugin ini
 terdaftar, lalu minta model menjalankan `seq 1 300` atau `go test -v ./...`
 — output pada pesan tool berikutnya akan terpotong dengan penanda `[otf]`.
+
+Hasil pengujian dan demo (sebelum/sesudah + angka hemat dari sesi live)
+terdokumentasi di **[docs/hasil-test.md](docs/hasil-test.md)**.
