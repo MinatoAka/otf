@@ -1,5 +1,6 @@
 import { Plugin } from "@opencode/plugin"
 import { compressShellOutput, extractCommand, resolveOptions } from "./filters.ts"
+import { OtfRpc, type OtfStats } from "./rpc.ts"
 
 // OTF (OpenCode Token Filter): plugin yang memangkas output terlalu panjang sebelum masuk konteks LLM.
 // Implementasi native TypeScript: tidak ada binary eksternal dan tidak ada
@@ -59,6 +60,37 @@ export default {
       console.log(
         `[otf] aktif (mode=${options.mode}, tools=${options.tools.join(",")}, maxLines=${options.maxLines})`,
       )
+
+      // Statistik untuk penanda TUI (footer/toast/perintah /otf). Didaftarkan
+      // sebelum cek `enabled` supaya TUI tetap bisa membaca status nonaktif.
+      const stats: OtfStats = {
+        enabled: options.enabled,
+        mode: options.mode,
+        compressed: 0,
+        beforeChars: 0,
+        afterChars: 0,
+        savedPercent: 0,
+        lastReason: "",
+      }
+      type OtfRegistration = {
+        events: { emit: (name: "updated", data: Readonly<Record<string, unknown>>) => Promise<void> }
+      }
+      let registration: OtfRegistration | undefined
+      try {
+        if (typeof ctx.rpc?.register === "function") {
+          registration = await ctx.rpc.register(OtfRpc, {
+            stats: async () => ({ ...stats }),
+          })
+        }
+      } catch (err) {
+        console.error("[otf] pendaftaran RPC dilewati karena error:", err)
+      }
+      const notifyStats = () => {
+        void registration?.events
+          ?.emit("updated", { compressed: stats.compressed, savedPercent: stats.savedPercent })
+          ?.catch(() => {})
+      }
+
       if (!options.enabled) return
 
       await ctx.tool.hook("execute.before", (event) => {
@@ -78,6 +110,16 @@ export default {
 
           const res = compressShellOutput(command, text, ctx.options as Record<string, unknown>, "completed")
           if (!res.changed) return
+
+          stats.compressed++
+          stats.beforeChars += res.beforeChars
+          stats.afterChars += res.afterChars
+          stats.savedPercent =
+            stats.beforeChars > 0
+              ? Math.round(((stats.beforeChars - stats.afterChars) / stats.beforeChars) * 100)
+              : 0
+          stats.lastReason = res.reason
+          notifyStats()
 
           const next = withResultText(event.result, res.output)
           const prevMeta =

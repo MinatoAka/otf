@@ -116,6 +116,68 @@ describe("wiring plugin V2 (mock ctx)", () => {
     assert.match(event.result.output, /baris dihilangkan/)
   })
 
+  test("statistik RPC tercatat dan event updated ter-emit untuk penanda TUI", async () => {
+    const emitted: any[] = []
+    const hooks: Record<string, (event: any) => Promise<void> | void> = {}
+    let statsHandler: ((input: any) => Promise<any>) | undefined
+    const ctx: any = {
+      app: { version: "test" },
+      options: {},
+      tool: {
+        hook: async (name: string, cb: (event: any) => Promise<void> | void) => {
+          hooks[name] = cb
+          return { dispose: async () => {} }
+        },
+      },
+      rpc: {
+        register: async (_definition: any, handlers: any) => {
+          statsHandler = handlers.stats
+          return {
+            events: {
+              emit: async (...args: any[]) => {
+                emitted.push(args)
+              },
+            },
+            dispose: async () => {},
+          }
+        },
+      },
+    }
+    await (plugin as any).setup(ctx)
+    assert.equal(typeof statsHandler, "function")
+
+    assert.deepEqual(await statsHandler!({}), {
+      enabled: true,
+      mode: "safe",
+      compressed: 0,
+      beforeChars: 0,
+      afterChars: 0,
+      savedPercent: 0,
+      lastReason: "",
+    })
+
+    const raw = Array.from({ length: 300 }, (_, i) => String(i + 1)).join("\n")
+    await hooks["execute.before"]({ tool: "shell", id: "rpc1", input: { command: "seq 1 300" } })
+    const event: any = {
+      tool: "shell",
+      id: "rpc1",
+      input: { command: "seq 1 300" },
+      status: "completed",
+      result: { output: raw },
+    }
+    await hooks["execute.after"](event)
+
+    const after = await statsHandler!({})
+    assert.equal(after.compressed, 1)
+    assert.ok(after.beforeChars > after.afterChars)
+    assert.ok(after.savedPercent > 50)
+    assert.equal(after.lastReason, "generic-truncate")
+    assert.equal(emitted.length, 1)
+    assert.equal(emitted[0][0], "updated")
+    assert.equal(emitted[0][1].compressed, 1)
+    assert.ok(emitted[0][1].savedPercent > 50)
+  })
+
   test("enabled=false: hook tidak mendaftar", async () => {
     const hooks = await loadPlugin({ enabled: false })
     assert.deepEqual(Object.keys(hooks), [])

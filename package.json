@@ -8,7 +8,9 @@
     "node": ">=22"
   },
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./tui": "./src/tui.tsx",
+    "./rpc": "./src/rpc.ts"
   },
   "files": [
     "src"
@@ -20,8 +22,16 @@
   "dependencies": {
     "@opencode/plugin": "2.5.1"
   },
+  "peerDependencies": {
+    "@opentui/core": ">=0.8.0",
+    "@opentui/solid": ">=0.8.0",
+    "solid-js": ">=1.9.0"
+  },
   "devDependencies": {
+    "@opentui/core": "^0.9.17",
+    "@opentui/solid": "^0.9.17",
     "@types/node": "^24.0.0",
+    "solid-js": "^1.9.21",
     "typescript": "^5.9.0"
   }
 }

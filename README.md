@@ -25,6 +25,29 @@ ada command yang di-rewrite. Output dikompresi *setelah* eksekusi, tepat di hook
 4. Bila kompresi gagal karena sebab apa pun, output asli diteruskan — plugin
    tidak pernah menggagalkan tool call.
 
+## Penanda di TUI
+
+Biar kelihatan pluginnya jalan (bukan cuma catatan di dalam output tool),
+OTF memasang penanda persisten di antarmuka OpenCode:
+
+- **Footer prompt & layar awal:** `[otf] aktif · safe` selama plugin aktif.
+  Setelah ada output yang dikompresi, berubah jadi `[otf] hemat 65% · 3x`
+  (persen hemat agregat sesi ini × jumlah output yang dikompresi). Bila
+  `enabled=false`, tertulis `[otf] nonaktif`.
+- **Toast saat TUI dimuat:** "OTF aktif — output shell yang terlalu panjang
+  akan dikompresi sebelum masuk konteks".
+- **Perintah `/otf`:** menampilkan statistik sesi lewat toast (jumlah output
+  dikompresi, total char sebelum→sesudah, alasan terakhir) — bisa juga dari
+  command palette dengan judul "OTF: tampilkan statistik kompresi".
+
+Statistik ini mengalir dari server part ke TUI part lewat RPC internal
+plugin, jadi footer selalu mengikuti keadaan terkini tanpa perlu refresh.
+
+> Catatan: setelah memasang/mengupdate OTF, **restart OpenCode** (atau
+> `/reload`) supaya server membaca ulang `package.json` dan menemukan bagian
+> TUI-nya. Tanpa restart, footer bisa belum muncul walaupun kompresinya
+> sendiri sudah jalan.
+
 ## Mode aman (default)
 
 Prinsipnya: **baris error tidak pernah dibuang**. Yang dipadatkan hanya:
@@ -140,9 +163,11 @@ ID   VERSION  SOURCE
 otf  local    /home/kamu/.config/opencode/plugins/otf
 ```
 
-Lalu di sesi OpenCode, minta model menjalankan `seq 1 300`. Output yang
-sampai ke model akan terpotong head+tail dan diakhiri penanda
-`[otf] hemat ...%` — itu tanda OTF bekerja.
+Tanda paling cepat dari dalam TUI: footer prompt menampilkan penanda
+`[otf] aktif · safe` (lihat [Penanda di TUI](#penanda-di-tui)). Lalu di sesi
+OpenCode, minta model menjalankan `seq 1 300`. Output yang sampai ke model
+akan terpotong head+tail dan diakhiri penanda `[otf] hemat ...%` — itu tanda
+OTF bekerja.
 
 Catatan: OTF hanya memproses output tool `shell` dari model. Perintah manual
 `!seq 1 300` yang diketik sendiri di TUI **tidak** kena kompresi (jalur itu

@@ -9,7 +9,8 @@ footer `[otf] hemat ...%` yang ditulis plugin itu sendiri, bukan hitungan manual
 | Jenis pengujian | Hasil |
 |---|---|
 | Unit test filter kompresi (`test/filters.test.ts`) | ✅ 21/21 lolos |
-| Wiring hook plugin V2 + shim V1 dengan mock context (`test/plugin.test.ts`) | ✅ 7/7 lolos |
+| Wiring hook plugin V2 + shim V1 + statistik RPC dengan mock context (`test/plugin.test.ts`) | ✅ 8/8 lolos |
+| Penanda TUI di footer (`[otf] aktif · safe`, toast, perintah `/otf`) | ✅ terverifikasi live di TUI asli (`opencode --standalone` lewat pty) — teks `[otf] aktif ·` muncul di baris status footer prompt |
 | Typecheck (`npm run typecheck`) | ✅ bersih |
 | CI GitHub Actions (`npm ci` + test + typecheck) | ✅ passing — lihat badge CI di README / [daftar run](https://github.com/MinatoAka/otf/actions) |
 | Load di server OpenCode asli (V2.5.1) | ✅ terverifikasi, `opencode plugin list` menampilkan `otf` |
@@ -148,9 +149,16 @@ for i in $(seq 1 100); do echo "koneksi timeout, coba lagi..."; done
 Test otomatis (tanpa OpenCode):
 
 ```bash
-npm test            # 28 test
+npm test            # 29 test
 npm run typecheck   # tsc --noEmit
 ```
+
+Penanda TUI: buka TUI baru (`opencode --standalone` untuk server privat
+fresh) — footer prompt harus menampilkan `[otf] aktif · safe`. Setelah model
+menjalankan output panjang, footer berubah menjadi `[otf] hemat N% · Mx`, dan
+perintah `/otf` menampilkan statistik sesi lewat toast. Catatan: TUI yang
+terhubung ke server service lama yang sudah jalan sejak sebelum update perlu
+restart supaya daftar plugin (termasuk export `./tui`) dibaca ulang.
 
 ## Catatan proses pengujian
 
