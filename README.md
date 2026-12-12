@@ -30,10 +30,11 @@ ada command yang di-rewrite. Output dikompresi *setelah* eksekusi, tepat di hook
 Biar kelihatan pluginnya jalan (bukan cuma catatan di dalam output tool),
 OTF memasang penanda persisten di antarmuka OpenCode:
 
-- **Footer prompt & layar awal:** `[otf] aktif · safe` selama plugin aktif.
-  Setelah ada output yang dikompresi, berubah jadi `[otf] hemat 65% · 3x`
-  (persen hemat agregat sesi ini × jumlah output yang dikompresi). Bila
-  `enabled=false`, tertulis `[otf] nonaktif`.
+- **Footer prompt & layar awal:** `otf • safe` selama plugin aktif (mengikuti
+  mode yang diset — `otf • aggressive` bila mode agresif). Sengaja sesingkat
+  itu, cukup sebagai penanda aktif. Bila `enabled=false`, tertulis `otf • off`.
+  Angka hemat per output tetap ada di footer output itu sendiri
+  (`[otf] hemat ...%`), dan total hemat sesi ada di perintah `/otf`.
 - **Toast saat TUI dimuat:** "OTF aktif — output shell yang terlalu panjang
   akan dikompresi sebelum masuk konteks".
 - **Perintah `/otf`:** menampilkan statistik sesi lewat toast (jumlah output
@@ -164,7 +165,7 @@ otf  local    /home/kamu/.config/opencode/plugins/otf
 ```
 
 Tanda paling cepat dari dalam TUI: footer prompt menampilkan penanda
-`[otf] aktif · safe` (lihat [Penanda di TUI](#penanda-di-tui)). Lalu di sesi
+`otf • safe` (lihat [Penanda di TUI](#penanda-di-tui)). Lalu di sesi
 OpenCode, minta model menjalankan `seq 1 300`. Output yang sampai ke model
 akan terpotong head+tail dan diakhiri penanda `[otf] hemat ...%` — itu tanda
 OTF bekerja.

@@ -21,12 +21,12 @@ export default Plugin.define({
       lastReason: "",
     })
 
+    // Label footer sengaja sesingkat mungkin — cukup `otf • safe` sebagai
+    // penanda aktif. Detail hemat ada di perintah /otf dan footer per output.
     const label = () => {
       const s = stats()
-      if (!s.enabled) return "[otf] nonaktif"
-      return s.compressed > 0
-        ? `[otf] hemat ${s.savedPercent}% · ${s.compressed}x`
-        : `[otf] aktif · ${s.mode}`
+      if (!s.enabled) return "otf • off"
+      return `otf • ${s.mode}`
     }
 
     const client = context.client.rpc(OtfRpc)
