@@ -40,6 +40,31 @@ export interface CompressResult {
   beforeLines: number
   afterLines: number
   savedPercent: number
+  beforeTokens: number
+  afterTokens: number
+}
+
+/** Estimasi token kasar: karakter CJK ~1 token/char, sisanya ~4 char/token. */
+export function estimateTokens(text: string): number {
+  if (!text) return 0
+  const cjk = text.match(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]/g)?.length ?? 0
+  return Math.max(1, cjk + Math.ceil((text.length - cjk) / 4))
+}
+
+/** Fingerprint isi output untuk dedupe lintas panggilan dalam satu sesi. */
+export function outputFingerprint(text: string): string {
+  let h1 = 0x811c9dc5
+  let h2 = 0x01000193
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i)
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0
+  }
+  return `${text.length}:${h1.toString(16)}${h2.toString(16)}`
+}
+
+export function dedupeMarker(command: string, beforeChars: number, beforeLines: number, fingerprint: string): string {
+  return `[otf] output identik dengan panggilan ${command ? `"${command}" ` : ""}sebelumnya dalam sesi ini (${beforeLines} baris, ${beforeChars} char, sidik ${fingerprint}) — tidak dikirim ulang. Jalankan perintahnya lagi bila konteks sebelumnya sudah terpotong/ter-compact.`
 }
 
 const num = (v: unknown, fallback: number, min: number): number => {
@@ -472,6 +497,99 @@ function compressBuild(lines: string[]): SpecificResult | null {
   return { lines: [header, ...kept], reason: "build-progress" }
 }
 
+function compressGoVet(lines: string[]): SpecificResult | null {
+  const diagRe = /^(.+?\.go:\d+(?::\d+)?:\s*.*)$/
+  const diags: string[] = []
+  const headers: string[] = []
+  for (const line of lines) {
+    const t = line.trim()
+    if (!t) continue
+    if (diagRe.test(t)) diags.push(t)
+    else if (t.startsWith("#")) headers.push(line)
+  }
+  if (!diags.length) return null
+  const counts = new Map<string, number>()
+  for (const d of diags) counts.set(d, (counts.get(d) ?? 0) + 1)
+  const seen = new Set<string>()
+  const deduped: string[] = []
+  for (const d of diags) {
+    if (seen.has(d)) continue
+    seen.add(d)
+    const n = counts.get(d) ?? 1
+    deduped.push(n >= 2 ? `${d} ×${n}` : d)
+  }
+  const files = new Set(diags.map((d) => d.split(/:\d+/)[0]))
+  // header ringkasan hanya sepadan bila ada duplikat yang terbuang atau jumlahnya besar
+  if (deduped.length === diags.length && diags.length <= 10) return null
+  return {
+    lines: [`[otf] go vet: ${diags.length} diagnostik di ${files.size} file`, ...headers, ...deduped],
+    reason: "go-vet",
+  }
+}
+
+function compressPythonTraceback(lines: string[]): SpecificResult | null {
+  const tbIdx = lines.findIndex((l) => l.startsWith("Traceback (most recent call last):"))
+  if (tbIdx < 0) return null
+  const nonEmpty = lines.map((l, i) => ({ l, i })).filter((x) => x.l.trim())
+  const exceptionLine = nonEmpty[nonEmpty.length - 1]?.l.trim() ?? ""
+  const frameStarts: number[] = []
+  lines.forEach((l, i) => {
+    if (/^\s*File "/.test(l)) frameStarts.push(i)
+  })
+  if (!frameStarts.length) {
+    return lines.length > 10 ? { lines: [lines[tbIdx], exceptionLine], reason: "python-traceback" } : null
+  }
+  const blocks: string[][] = frameStarts.map((start, k) => {
+    const end = k + 1 < frameStarts.length ? frameStarts[k + 1] : lines.length - 1
+    return lines.slice(start, Math.max(start + 1, end)).filter((l) => l.trim() !== exceptionLine || start === frameStarts[frameStarts.length - 1])
+  })
+  const keep = blocks.slice(-3)
+  const keptLines = keep.flat()
+  const out = [
+    `[otf] traceback Python diringkas: ${frameStarts.length} frame (menampilkan ${keep.length} terakhir)`,
+    ...keptLines,
+    ...(exceptionLine && !keptLines.includes(exceptionLine) ? [exceptionLine] : []),
+  ]
+  return out.length < lines.length ? { lines: out, reason: "python-traceback" } : null
+}
+
+function compressListing(lines: string[]): SpecificResult | null {
+  const entries = lines
+    .map((l) => l.trim().replace(/^[│├└─┬─\s]+/, ""))
+    .filter(Boolean)
+  if (entries.length < 40) return null
+  const pathLike = entries.filter((e) => !/\s/.test(e) && e.includes("/")).length
+  if (pathLike / entries.length < 0.8) return null
+  const groups = new Map<string, string[]>()
+  for (const e of entries) {
+    const slash = e.lastIndexOf("/")
+    const dir = slash >= 0 ? e.slice(0, slash) : "."
+    const base = slash >= 0 ? e.slice(slash + 1) : e
+    if (!groups.has(dir)) groups.set(dir, [])
+    groups.get(dir)!.push(base)
+  }
+  const out = [`[otf] listing: ${entries.length} entri di ${groups.size} direktori`]
+  for (const dir of [...groups.keys()].sort()) {
+    const names = groups.get(dir)!
+    const shown = names.slice(0, 3).join(", ")
+    out.push(`${dir}/: ${names.length}${names.length > 3 ? ` — ${shown} (+${names.length - 3} lainnya)` : ` — ${shown}`}`)
+  }
+  return { lines: out, reason: "listing" }
+}
+
+function compressJsonMinify(text: string): SpecificResult | null {
+  const trimmed = text.trim()
+  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return null
+  try {
+    const parsed = JSON.parse(trimmed)
+    const minified = JSON.stringify(parsed)
+    if (minified.length > 50000 || minified.length >= text.length * 0.9) return null
+    return { lines: [minified], reason: "json-minify" }
+  } catch {
+    return null
+  }
+}
+
 // ---------------------------------------------------------------------------
 // generik: dedupe berurutan, baris kosong, noise, pemotongan head+tail
 // ---------------------------------------------------------------------------
@@ -491,6 +609,31 @@ function dedupeConsecutive(lines: string[]): { lines: string[]; changed: boolean
       for (let k = i; k < j; k++) out.push(lines[k])
     }
     i = j
+  }
+  return { lines: out, changed }
+}
+
+/** Dedupe baris warning/deprecation yang sama persis walau tidak berurutan (≥3 kemunculan). */
+function dedupeWarningLines(lines: string[]): { lines: string[]; changed: boolean } {
+  const counts = new Map<string, number>()
+  for (const l of lines) {
+    if (/\b(warn|warning|deprecat)/i.test(l)) counts.set(l, (counts.get(l) ?? 0) + 1)
+  }
+  const seen = new Set<string>()
+  const out: string[] = []
+  let changed = false
+  for (const l of lines) {
+    const n = counts.get(l) ?? 0
+    if (n >= 3) {
+      if (seen.has(l)) {
+        changed = true
+        continue
+      }
+      seen.add(l)
+      out.push(`${l} ×${n}`)
+    } else {
+      out.push(l)
+    }
   }
   return { lines: out, changed }
 }
@@ -533,6 +676,10 @@ function genericCompress(
   const deduped = dedupeConsecutive(lines)
   lines = deduped.lines
   changed = changed || deduped.changed
+
+  const warnDeduped = dedupeWarningLines(lines)
+  lines = warnDeduped.lines
+  changed = changed || warnDeduped.changed
 
   if (!failed) {
     const before = lines.length
@@ -581,11 +728,110 @@ function genericCompress(
 }
 
 // ---------------------------------------------------------------------------
+// compressor output tool grep/glob bawaan (opt-in lewat opsi tools)
+// ---------------------------------------------------------------------------
+
+function toolResult(raw: string, output: string, reason: string, opts: ResolvedOptions): CompressResult {
+  let out = output
+  if (opts.stats && raw.length - out.length > 150) {
+    const pct = Math.round(((raw.length - out.length) / raw.length) * 100)
+    out = `${out}\n[otf] hemat ${pct}% (${raw.length}→${out.length} char, ${reason})`
+  }
+  return {
+    output: out,
+    changed: out !== raw,
+    reason,
+    beforeChars: raw.length,
+    afterChars: out.length,
+    beforeLines: splitLines(raw).length,
+    afterLines: splitLines(out).length,
+    savedPercent: raw.length ? Math.max(0, Math.round(((raw.length - out.length) / raw.length) * 100)) : 0,
+    beforeTokens: estimateTokens(raw),
+    afterTokens: estimateTokens(out),
+  }
+}
+
+export function compressGrepOutput(text: string, rawOptions?: Record<string, unknown> | null): CompressResult {
+  const opts = resolveOptions(rawOptions)
+  const lines = splitLines(text)
+  if (!opts.enabled || !text || (lines.length < opts.minLines && text.length < opts.minBytes)) {
+    return toolResult(text, text, "passthrough", opts)
+  }
+  const matchRe = /^(.+?):(\d+)[:\-](.*)$/
+  const groups = new Map<string, string[]>()
+  const unmatched: string[] = []
+  for (const line of lines) {
+    const m = line.match(matchRe)
+    if (m && !m[1].includes("://")) {
+      if (!groups.has(m[1])) groups.set(m[1], [])
+      groups.get(m[1])!.push(line)
+    } else {
+      unmatched.push(line)
+    }
+  }
+  const totalMatches = [...groups.values()].reduce((a, g) => a + g.length, 0)
+  if (!totalMatches) return toolResult(text, text, "passthrough", opts)
+
+  const perFile = 10
+  const out: string[] = [`[otf] grep: ${totalMatches} match di ${groups.size} file (maks ${perFile}/file)`]
+  for (const [file, matches] of groups) {
+    out.push(`${file} (${matches.length}):`)
+    const selected: string[] = []
+    matches.forEach((line, idx) => {
+      if (idx < perFile) selected.push(line)
+      else if (isErrorLine(line) && selected.length < perFile + 5) selected.push(line)
+    })
+    for (const l of selected) out.push(`  ${l}`)
+    const omitted = matches.length - selected.length
+    if (omitted > 0) out.push(`  … +${omitted} match lain di file ini`)
+  }
+  for (const u of unmatched) if (u.trim()) out.push(u)
+  let resultLines = out
+  let reason = "grep-group"
+  if (resultLines.length > opts.maxLines * 2) {
+    const g = genericCompress(resultLines, opts, false)
+    if (g) {
+      resultLines = g.lines
+      reason = `${reason}+${g.reason}`
+    }
+  }
+  return toolResult(text, joinLines(resultLines), reason, opts)
+}
+
+export function compressGlobOutput(text: string, rawOptions?: Record<string, unknown> | null): CompressResult {
+  const opts = resolveOptions(rawOptions)
+  const lines = splitLines(text).filter((l) => l.trim() !== "")
+  if (!opts.enabled || !text || (lines.length < opts.minLines && text.length < opts.minBytes)) {
+    return toolResult(text, text, "passthrough", opts)
+  }
+  if (lines.length <= opts.maxLines) return toolResult(text, text, "passthrough", opts)
+  const groups = new Map<string, string[]>()
+  for (const line of lines) {
+    const p = line.trim()
+    const slash = p.lastIndexOf("/")
+    const dir = slash >= 0 ? p.slice(0, slash) : "."
+    const base = slash >= 0 ? p.slice(slash + 1) : p
+    if (!groups.has(dir)) groups.set(dir, [])
+    groups.get(dir)!.push(base)
+  }
+  const out = [`[otf] glob: ${lines.length} path di ${groups.size} direktori`]
+  for (const dir of [...groups.keys()].sort()) {
+    const names = groups.get(dir)!
+    const shown = names.slice(0, 3).join(", ")
+    out.push(`${dir}/: ${names.length}${names.length > 3 ? ` — ${shown} (+${names.length - 3} lainnya)` : ` — ${shown}`}`)
+    if (out.length >= opts.maxLines) {
+      out.push(`… [otf] grup direktori sisanya tidak ditampilkan; persempit pola glob`)
+      break
+    }
+  }
+  return toolResult(text, joinLines(out), "glob-group", opts)
+}
+
+// ---------------------------------------------------------------------------
 // klasifikasi command
 // ---------------------------------------------------------------------------
 
-function classify(command: string): string {
-  const c = command
+function classifySegment(c: string): string {
   if (/\bgit\s+(?:-\S+\s+)*status\b/.test(c)) return "git-status"
   if (/\bgit\s+(?:-\S+\s+)*log\b/.test(c)) return "git-log"
   if (/\bgit\s+(?:-\S+\s+)*diff\b/.test(c)) return "git-diff"
@@ -593,10 +839,55 @@ function classify(command: string): string {
   if (/\bcargo\s+test\b/.test(c)) return "cargo-test"
   if (/\bcargo\s+(build|clippy|check)\b/.test(c)) return "cargo-build"
   if (/\bpytest\b/.test(c) || /\bpython3?\s+-m\s+pytest\b/.test(c)) return "pytest"
+  if (/\bgo\s+vet\b/.test(c)) return "go-vet"
+  if (/\bpython3?\b/.test(c)) return "python-traceback"
+  if (/(?:^|\s)(?:ls|find|tree)\s/.test(c)) return "listing"
   if (/\b(jest|vitest|mocha)\b/.test(c) || /\bbun\s+test\b/.test(c) || /\bdeno\s+test\b/.test(c)) return "node-test"
   if (/\b(?:npm|pnpm|yarn)\s+(?:run\s+)?test\b/.test(c)) return "node-test"
   if (/\bgo\s+(vet|build)\b/.test(c) || /\btsc\b/.test(c)) return "build"
   if (/\b(?:npm|pnpm|yarn|bun)\s+.*\b(build|test)\b/.test(c) || /\bmake\b/.test(c)) return "build"
+  return "generic"
+}
+
+/** Pecah command gabungan pada && / || / ; di luar quote. */
+function splitCommandSegments(command: string): string[] {
+  const segments: string[] = []
+  let quote = ""
+  let start = 0
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]
+    if (quote) {
+      if (c === quote && command[i - 1] !== "\\") quote = ""
+      continue
+    }
+    if (c === '"' || c === "'") {
+      quote = c
+      continue
+    }
+    const two = command.slice(i, i + 2)
+    if (two === "&&" || two === "||") {
+      segments.push(command.slice(start, i))
+      i++
+      start = i + 1
+    } else if (c === ";") {
+      segments.push(command.slice(start, i))
+      start = i + 1
+    }
+  }
+  segments.push(command.slice(start))
+  return segments.map((s) => s.trim()).filter(Boolean)
+}
+
+/**
+ * Klasifikasi peka-segment: jenis diambil dari segmen non-generic
+ * pertama dari kiri, supaya command gabungan tidak salah label hanya
+ * karena prioritas regex lama.
+ */
+function classify(command: string): string {
+  for (const seg of splitCommandSegments(command)) {
+    const kind = classifySegment(seg)
+    if (kind !== "generic") return kind
+  }
   return "generic"
 }
 
@@ -620,6 +911,8 @@ export function compressShellOutput(
     beforeLines: splitLines(raw).length,
     afterLines: splitLines(output).length,
     savedPercent: 0,
+    beforeTokens: estimateTokens(raw),
+    afterTokens: estimateTokens(output),
   })
 
   if (!opts.enabled || !raw || raw.trim() === "") return unchanged(raw)
@@ -631,7 +924,9 @@ export function compressShellOutput(
   const failed =
     status === "error" ||
     lines.some((l) => /exit code[:\s]*[1-9]\d*/i.test(l)) ||
-    (kind !== "go-test" && kind !== "cargo-test" && kind !== "node-test" && kind !== "pytest" && lines.some((l) => isErrorLine(l)))
+    (kind === "go-vet"
+      ? lines.some((l) => /\.go:\d+/.test(l))
+      : kind !== "go-test" && kind !== "cargo-test" && kind !== "node-test" && kind !== "pytest" && lines.some((l) => isErrorLine(l)))
 
   const candidate = lines.length >= opts.minLines || text.length >= opts.minBytes
 
@@ -663,8 +958,17 @@ export function compressShellOutput(
     case "git-diff":
       if (!/--stat\b|--shortstat\b/.test(command)) specific = compressGitDiff(lines)
       break
+    case "go-vet":
+      specific = compressGoVet(lines)
+      break
+    case "python-traceback":
+      specific = compressPythonTraceback(lines)
+      break
+    case "listing":
+      specific = compressListing(lines)
+      break
     default:
-      specific = null
+      specific = candidate ? compressJsonMinify(text) : null
   }
 
   let resultLines: string[] | null = null
@@ -716,5 +1020,7 @@ export function compressShellOutput(
     beforeLines: splitLines(raw).length,
     afterLines: splitLines(output).length,
     savedPercent: Math.max(0, savedPercent),
+    beforeTokens: estimateTokens(raw),
+    afterTokens: estimateTokens(output),
   }
 }

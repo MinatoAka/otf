@@ -160,6 +160,32 @@ Catatan: TUI yang
 terhubung ke server service lama yang sudah jalan sejak sebelum update perlu
 restart supaya daftar plugin (termasuk export `./tui`) dibaca ulang.
 
+## Optimasi v0.2.0
+
+Setelah audit menyeluruh, OTF ditambah optimasi berikut — total test
+menjadi **41** (sebelumnya 29), typecheck tetap bersih:
+
+- **Dedupe lintas panggilan**: output yang persis sama dalam satu sesi
+  diganti penanda sidik pendek pada panggilan berikutnya; cache
+  dibersihkan pada compaction. Teruji lewat wiring V2 (termasuk jalur
+  compaction-nya) dan shim V1 berbagi mesin yang sama.
+- **Klasifikasi per-segment**: command gabungan dinilai per segmen
+  (`&&`/`||`/`;` di luar quote), jenis dari segmen non-generic pertama.
+- **Format baru**: `go vet` (pengelompokan + dedupe diagnostik),
+  traceback Python (3 frame terakhir + exception), listing `find`/
+  `tree`/`ls` (grup per direktori), dan minify JSON lossless.
+  Dua hal ketahuan test saat pengembangan: header ringkasan go vet
+  hanya aktif bila penghematannya positif (output kecil dibiarkan
+  apa adanya oleh jaring pengaman panjang), dan output glob di bawah
+  ambang `maxLines` memang passthrough yang benar.
+- **Dedupe warning non-berurutan** di jalur generik (≥3 kemunculan
+  persis → `×N`), dan estimasi token (`beforeTokens`/`afterTokens`)
+  pada metadata hasil.
+- **Opt-in `grep`/`glob`**: output kedua tool bawaan bisa ikut
+  diringkaskan per file/direktori bila ditambahkan ke opsi `tools`
+  (default tetap `shell`,`bash`; `read` sengaja tidak pernah
+  termasuk karena isinya dipakai untuk menyusun edit).
+
 ## Catatan proses pengujian
 
 - Demo live di atas melewati jalur tool `shell` model (`execute.before`/

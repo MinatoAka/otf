@@ -78,10 +78,14 @@ seberapa jauh **output gagal** boleh dipotong.
   | `git log` | `--oneline` dipotong di 30 commit; format biasa → hash + subjek saja. |
   | `git diff` | Baris konteks tak berubah di luar 2 baris sekitar perubahan disembunyikan per hunk. |
   | build (`cargo build`, `go build`, `npm run build`, `tsc`, `make`) | Baris progress (`Compiling ...`, spinner, dsb.) yang massal dibuang; warning/error utuh. |
+  | `go vet` | Diagnostik dikelompokkan dengan header jumlah per file; baris yang persis sama didedupe (`×N`). |
+  | traceback Python | Frame diringkas: hanya 3 frame terakhir + baris exception dipertahankan. |
+  | listing (`find`, `tree`, `ls`) | Path panjang dikelompokkan per direktori (jumlah + contoh nama). |
+  | JSON (output generik) | Dokumen JSON valid di-minify whitespace-nya secara lossless sebelum pemotongan generik. |
 
 - **Pembersihan generik selalu berlaku** untuk output kandidat (≥ `minLines`
   baris **atau** ≥ `minBytes` byte): ANSI dibuang, `\r` progress dinormalkan,
-  baris kosong berlebih dirapikan, duplikat berurutan ≥3 dijadikan `×N`, dan
+  baris kosong berlebih dirapikan, duplikat berurutan ≥3 dijadikan `×N`, warning yang sama persis walau tidak berurutan juga di-`×N`-kan, dan
   baris sangat panjang (>4.000 char) dipotong jadi 2.000 char awal + 500 char
   akhir dengan penanda. Baris noise (spinner, `Downloading ...`, `Get:`/`Hit:`
   ala apt) hanya dibuang pada output **sukses** — pada output gagal baris
@@ -298,7 +302,7 @@ Semua opsi opsional; default ditunjukkan di bawah.
 | `maxLines` | `120` | Batas baris hasil kompresi generik. |
 | `headLines` | `60` | Baris awal yang dipertahankan saat pemotongan head+tail. |
 | `tailLines` | `40` | Baris akhir yang dipertahankan. |
-| `tools` | `["shell", "bash"]` | Nama tool yang diproses. |
+| `tools` | `["shell", "bash"]` | Nama tool yang diproses. Tambahkan `"grep"`/`"glob"` untuk ikut meringkas output kedua tool itu per file/direktori (opt-in; `read` sengaja tidak ada di daftar ini karena outputnya dipakai untuk menyusun edit). |
 
 ## Batasan yang diketahui
 
@@ -307,16 +311,23 @@ Semua opsi opsional; default ditunjukkan di bawah.
   memakai domain shell terpisah yang tidak punya hook
   `execute.after`, jadi outputnya tidak melewati OTF.
 - Kompresi bersifat per-format perintah yang dikenal + generik. Command
-  campuran (`cmd1 && cmd2`, pipeline) diklasifikasikan dari pola yang
-  ditemukan di string command.
+  campuran (`cmd1 && cmd2`, pipeline) diklasifikasikan per segmen:
+  jenis diambil dari segmen non-generic pertama dari kiri.
 - Estimasi hemat memakai jumlah karakter, bukan tokenizer — cukup akurat
   untuk semua bahasa latin/ASCII, sedikit meleset untuk emoji/CJK.
+  Metadata result juga menyertakan estimasi token kasar
+  (`beforeTokens`/`afterTokens`, ~4 char/token + 1 per karakter CJK).
+- Output yang *persis sama* yang muncul lagi dalam satu sesi diganti
+  penanda dedupe singkat (cache sidik output, maks. 50 entri) — cache
+  ini dibersihkan saat compaction sesi, karena output lama mungkin
+  sudah tidak ada di konteks. Logika ini hanya berlaku untuk output
+  seukuran kandidat kompresi.
 
 ## Pengembangan
 
 ```bash
 npm install
-npm test          # 29 test: filter murni + wiring hook plugin (mock ctx V2/V1)
+npm test          # 41 test: filter murni + wiring hook plugin (mock ctx V2/V1)
 npm run typecheck # tsc --noEmit
 ```
 

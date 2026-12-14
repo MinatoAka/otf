@@ -1,5 +1,15 @@
 import { Plugin } from "@opencode/plugin"
-import { compressShellOutput, extractCommand, resolveOptions } from "./filters.ts"
+import {
+  compressGlobOutput,
+  compressGrepOutput,
+  compressShellOutput,
+  dedupeMarker,
+  estimateTokens,
+  extractCommand,
+  outputFingerprint,
+  resolveOptions,
+  type CompressResult,
+} from "./filters.ts"
 import { OtfRpc, type OtfStats } from "./rpc.ts"
 
 // OTF (OpenCode Token Filter): plugin yang memangkas output terlalu panjang sebelum masuk konteks LLM.
@@ -93,9 +103,48 @@ export default {
 
       if (!options.enabled) return
 
+      // Dedupe output identik dalam satu sesi: panggilan yang sama
+      // persis tidak dikirim ulang ke konteks. Cache dibersihkan saat
+      // compaction, karena output lama mungkin sudah tidak ada di konteks.
+      const seenOutputs = new Map<string, { command: string }>()
+      const dedupe = (command: string, text: string, res: CompressResult): CompressResult => {
+        const candidate = text.length >= options.minBytes || text.split("\n").length >= options.minLines
+        if (!candidate) return res
+        const fp = outputFingerprint(text)
+        const prev = seenOutputs.get(fp)
+        if (prev) {
+          seenOutputs.delete(fp)
+          seenOutputs.set(fp, prev)
+          const marker = dedupeMarker(prev.command, text.length, text.split("\n").length, fp)
+          return {
+            output: marker,
+            changed: true,
+            reason: "session-dedupe",
+            beforeChars: text.length,
+            afterChars: marker.length,
+            beforeLines: text.split("\n").length,
+            afterLines: 1,
+            savedPercent: text.length ? Math.max(0, Math.round(((text.length - marker.length) / text.length) * 100)) : 0,
+            beforeTokens: estimateTokens(text),
+            afterTokens: estimateTokens(marker),
+          }
+        }
+        seenOutputs.set(fp, { command })
+        if (seenOutputs.size > 50) {
+          const oldest = seenOutputs.keys().next().value
+          if (oldest) seenOutputs.delete(oldest)
+        }
+        return res
+      }
+      try {
+        if (typeof ctx.session?.hook === "function") {
+          await ctx.session.hook("compaction", () => seenOutputs.clear())
+        }
+      } catch {}
+
       await ctx.tool.hook("execute.before", (event) => {
         if (!options.tools.includes(event.tool)) return
-        remember(event.id, extractCommand(event.input))
+        remember(event.id, extractCommand(event.input) || event.tool)
       })
 
       await ctx.tool.hook("execute.after", (event) => {
@@ -108,7 +157,13 @@ export default {
           const text = readResultText(event.result)
           if (text === undefined) return
 
-          const res = compressShellOutput(command, text, ctx.options as Record<string, unknown>, "completed")
+          let res =
+            event.tool === "grep"
+              ? compressGrepOutput(text, ctx.options as Record<string, unknown>)
+              : event.tool === "glob"
+                ? compressGlobOutput(text, ctx.options as Record<string, unknown>)
+                : compressShellOutput(command, text, ctx.options as Record<string, unknown>, "completed")
+          res = dedupe(command, text, res)
           if (!res.changed) return
 
           stats.compressed++
@@ -133,6 +188,8 @@ export default {
               beforeChars: res.beforeChars,
               afterChars: res.afterChars,
               savedPercent: res.savedPercent,
+              beforeTokens: res.beforeTokens,
+              afterTokens: res.afterTokens,
             },
           }
           event.result = next as typeof event.result
@@ -147,15 +204,51 @@ export default {
 
   // Dukungan OpenCode V1 dari entrypoint yang sama (V2 mengabaikan `server()`).
   async server() {
+    const seenOutputs = new Map<string, { command: string }>()
     const hooks: Record<string, (input: any, output: any) => Promise<void>> = {
       "tool.execute.before": async (input: any, output: any) => {
-        remember(input?.callID ?? input?.id, extractCommand(output?.args ?? input?.args))
+        remember(input?.callID ?? input?.id, extractCommand(output?.args ?? input?.args) || input?.tool || "shell")
       },
       "tool.execute.after": async (input: any, output: any) => {
-        const command = take(input?.callID ?? input?.id) ?? extractCommand(output?.args)
+        const command = take(input?.callID ?? input?.id) ?? extractCommand(output?.args) ?? input?.tool
         try {
           if (!command || typeof output?.output !== "string") return
-          const res = compressShellOutput(command, output.output, {}, "completed")
+          const toolName = typeof input?.tool === "string" ? input.tool : ""
+          let res =
+            toolName === "grep"
+              ? compressGrepOutput(output.output, {})
+              : toolName === "glob"
+                ? compressGlobOutput(output.output, {})
+                : compressShellOutput(command, output.output, {}, "completed")
+          const text = output.output
+          const candidate = text.length >= 1200 || text.split("\n").length >= 25
+          if (candidate) {
+            const fp = outputFingerprint(text)
+            const prev = seenOutputs.get(fp)
+            if (prev) {
+              const marker = dedupeMarker(prev.command, text.length, text.split("\n").length, fp)
+              res = {
+                output: marker,
+                changed: true,
+                reason: "session-dedupe",
+                beforeChars: text.length,
+                afterChars: marker.length,
+                beforeLines: text.split("\n").length,
+                afterLines: 1,
+                savedPercent: text.length ? Math.max(0, Math.round(((text.length - marker.length) / text.length) * 100)) : 0,
+                beforeTokens: estimateTokens(text),
+                afterTokens: estimateTokens(marker),
+              }
+              seenOutputs.delete(fp)
+              seenOutputs.set(fp, prev)
+            } else {
+              seenOutputs.set(fp, { command })
+              if (seenOutputs.size > 50) {
+                const oldest = seenOutputs.keys().next().value
+                if (oldest) seenOutputs.delete(oldest)
+              }
+            }
+          }
           if (!res.changed) return
           output.output = res.output
           output.metadata = {
@@ -165,6 +258,8 @@ export default {
               beforeChars: res.beforeChars,
               afterChars: res.afterChars,
               savedPercent: res.savedPercent,
+              beforeTokens: res.beforeTokens,
+              afterTokens: res.afterTokens,
             },
           }
         } catch (err) {

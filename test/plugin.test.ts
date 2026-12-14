@@ -14,6 +14,12 @@ async function loadPlugin(options: Record<string, unknown> = {}) {
         return { dispose: async () => {} }
       },
     },
+    session: {
+      hook: async (name: string, cb: (event: any) => Promise<void> | void) => {
+        hooks[name] = cb
+        return { dispose: async () => {} }
+      },
+    },
   }
   await (plugin as any).setup(ctx)
   return hooks
@@ -181,6 +187,41 @@ describe("wiring plugin V2 (mock ctx)", () => {
   test("enabled=false: hook tidak mendaftar", async () => {
     const hooks = await loadPlugin({ enabled: false })
     assert.deepEqual(Object.keys(hooks), [])
+  })
+})
+
+describe("optimasi: dedupe sesi + grep opt-in", () => {
+  test("output identik kedua kalinya diganti penanda; compaction membersihkan cache", async () => {
+    const hooks = await loadPlugin()
+    const raw = Array.from({ length: 300 }, (_, i) => `baris-${i}`).join("\n")
+    const runOnce = async (id: string) => {
+      await hooks["execute.before"]({ tool: "shell", id, input: { command: "seq 1 300" } })
+      const event: any = { tool: "shell", id, input: { command: "seq 1 300" }, status: "completed", result: { output: raw, metadata: {} } }
+      await hooks["execute.after"](event)
+      return event.result
+    }
+    const first = await runOnce("d1")
+    assert.match(first.output, /hemat/)
+    const second = await runOnce("d2")
+    assert.match(second.output, /output identik dengan panggilan/)
+    assert.equal(second.metadata.otf.reason, "session-dedupe")
+    assert.ok(second.metadata.otf.beforeTokens > second.metadata.otf.afterTokens)
+
+    assert.equal(typeof hooks["compaction"], "function")
+    await hooks["compaction"]({})
+    const third = await runOnce("d3")
+    assert.match(third.output, /hemat/)
+    assert.notEqual(third.metadata.otf.reason, "session-dedupe")
+  })
+
+  test("tool grep opt-in dikelompokkan per file", async () => {
+    const hooks = await loadPlugin({ tools: ["shell", "grep"] })
+    const raw = Array.from({ length: 30 }, (_, i) => `src/a.ts:${i + 1}: cocok ${i}`).join("\n")
+    await hooks["execute.before"]({ tool: "grep", id: "g1", input: { pattern: "cocok" } })
+    const event: any = { tool: "grep", id: "g1", input: { pattern: "cocok" }, status: "completed", result: { output: raw, metadata: {} } }
+    await hooks["execute.after"](event)
+    assert.match(event.result.output, /grep: 30 match di 1 file/)
+    assert.equal(event.result.metadata.otf.reason, "grep-group")
   })
 })
 

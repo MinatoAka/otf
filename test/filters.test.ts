@@ -1,9 +1,13 @@
 import { describe, test } from "node:test"
 import assert from "node:assert/strict"
 import {
+  compressGlobOutput,
+  compressGrepOutput,
   compressShellOutput,
+  estimateTokens,
   extractCommand,
   isErrorLine,
+  outputFingerprint,
   resolveOptions,
   stripAnsi,
 } from "../src/filters.ts"
@@ -235,6 +239,113 @@ describe("footer statistik", () => {
     const raw = [...Array.from({ length: 300 }, (_, i) => `baris-${i}`), "exit code: 0"].join("\n")
     const r = compressShellOutput("seq 1 300", raw, { stats: false })
     assert.doesNotMatch(r.output, /hemat \d+%/)
+  })
+})
+
+describe("optimasi: segment, format baru, json, dedupe warning", () => {
+  test("command gabungan: segmen pertama yang spesifik menang", () => {
+    const out = compressShellOutput(
+      "npm run build && go test ./...",
+      ["Compiling app", ...repeat("Compiling dep", 30), "ok pkg 0.1s", ""].join("\n"),
+      {},
+    )
+    assert.match(out.output, /progress|go test|baris/i)
+    assert.ok(out.changed)
+  })
+
+  test("go vet dikelompokkan dan didedupe", () => {
+    const lines = [
+      "# example.com/x",
+      ...repeat("main.go:10:2: declared and not used: x", 5),
+      "util.go:3:6: unreachable code",
+    ]
+    const out = compressShellOutput("go vet ./...", lines.join("\n"), {})
+    assert.match(out.output, /go vet: 6 diagnostik di 2 file/)
+    assert.match(out.output, /×5/)
+  })
+
+  test("traceback Python panjang diringkas ke frame terakhir + exception", () => {
+    const lines = ["Traceback (most recent call last):"]
+    for (let i = 0; i < 10; i++) lines.push(`  File "/app/mod${i}.py", line ${i + 1}, in f${i}`, `    do_${i}()`)
+    lines.push("ValueError: data rusak")
+    const out = compressShellOutput("python3 main.py", lines.join("\n"), {})
+    assert.match(out.output, /traceback Python diringkas: 10 frame/)
+    assert.match(out.output, /ValueError: data rusak/)
+    assert.ok(out.output.length < lines.join("\n").length)
+  })
+
+  test("listing find dikelompokkan per direktori", () => {
+    const lines = [
+      ...Array.from({ length: 30 }, (_, i) => `src/file${i}.ts`),
+      ...Array.from({ length: 25 }, (_, i) => `src/components/c${i}.tsx`),
+    ]
+    const out = compressShellOutput("find . -type f", lines.join("\n"), {})
+    assert.match(out.output, /listing: 55 entri di 2 direktori/)
+    assert.match(out.output, /src\/: 30/)
+  })
+
+  test("JSON pretty di-minify lossless", () => {
+    const obj = { nama: "bot", nilai: [1, 2, 3], aktif: true }
+    const pretty = JSON.stringify(obj, null, 2)
+    const longPretty = repeat(pretty, 30).join("\n")
+    // satu dokumen JSON valid saja yang didukung: pakai satu objek besar
+    const big = { daftar: Array.from({ length: 60 }, (_, i) => ({ id: i, nama: `item-${i}` })) }
+    const text = JSON.stringify(big, null, 2)
+    const out = compressShellOutput("cat data.json", text, {})
+    assert.match(out.output, /json-minify/)
+    assert.deepEqual(JSON.parse(out.output.split("\n").find((l) => l.startsWith("{"))!), big)
+    void longPretty
+  })
+
+  test("warning duplikat non-berurutan diringkas ×N di generik", () => {
+    const lines = [
+      "WARNING: deprecated cara lama dipakai",
+      "baris proses 1",
+      "WARNING: deprecated cara lama dipakai",
+      "baris proses 2",
+      "WARNING: deprecated cara lama dipakai",
+      ...Array.from({ length: 150 }, (_, i) => `hasil ${i}`),
+    ]
+    const out = compressShellOutput("python3 app.py", lines.join("\n"), {})
+    assert.match(out.output, /WARNING: deprecated cara lama dipakai ×3/)
+  })
+
+  test("estimasi token + fingerprint stabil", () => {
+    assert.ok(estimateTokens("halo dunia ".repeat(100)) > 10)
+    assert.equal(outputFingerprint("abc"), outputFingerprint("abc"))
+    assert.notEqual(outputFingerprint("abc"), outputFingerprint("abd"))
+    const out = compressShellOutput("seq 1 300", Array.from({ length: 300 }, (_, i) => String(i + 1)).join("\n"), {})
+    assert.ok(out.beforeTokens > out.afterTokens)
+  })
+})
+
+describe("grep/glob output", () => {
+  test("grep dikelompokkan per file dengan cap per file", () => {
+    const lines = [
+      ...Array.from({ length: 25 }, (_, i) => `src/a.ts:${i + 1}: match ${i}`),
+      "src/b.ts:3: error: gagal total",
+    ]
+    const out = compressGrepOutput(lines.join("\n"), {})
+    assert.match(out.output, /grep: 26 match di 2 file/)
+    assert.match(out.output, /src\/a\.ts \(25\):/)
+    assert.match(out.output, /match lain di file ini/)
+    assert.ok(out.changed)
+  })
+
+  test("glob panjang dikelompokkan per direktori", () => {
+    const lines = [
+      ...Array.from({ length: 40 }, (_, i) => `src/sub/file${i}.ts`),
+      ...Array.from({ length: 40 }, (_, i) => `src/other/file${i}.ts`),
+    ]
+    const out = compressGlobOutput(lines.join("\n"), { maxLines: 60 })
+    assert.match(out.output, /glob: 80 path di 2 direktori/)
+    assert.match(out.output, /src\/sub\/: 40/)
+    assert.ok(out.changed)
+  })
+
+  test("grep kecil tidak diubah", () => {
+    const out = compressGrepOutput("src/a.ts:1: halo\n", {})
+    assert.equal(out.changed, false)
   })
 })
 
