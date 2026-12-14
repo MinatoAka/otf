@@ -357,3 +357,135 @@ describe("isErrorLine", () => {
     assert.equal(isErrorLine("baris biasa"), false)
   })
 })
+
+describe("regresi audit OTF", () => {
+  test("OTF-3: grep yang pengelompokannya mengembang dibiarkan passthrough", () => {
+    // Banyak file dengan masing-masing 1 match pendek: heading per file
+    // justru membuat hasil lebih panjang dari aslinya.
+    const raw = Array.from({ length: 30 }, (_, i) => `f${i}.ts:1:x`).join("\n")
+    const out = compressGrepOutput(raw, {})
+    assert.equal(out.changed, false)
+    assert.equal(out.output, raw)
+    assert.equal(out.reason, "passthrough")
+  })
+
+  test("OTF-4: traceback mempertahankan log sebelum Traceback dan chain exception", () => {
+    const frame = (file: string, i: number) => [`  File "/app/${file}.py", line ${i + 1}, in f${i}`, `    do_${i}()`]
+    const lines = [
+      "INFO mulai proses",
+      "INFO membaca konfigurasi",
+      "Traceback (most recent call last):",
+      ...Array.from({ length: 8 }, (_, i) => frame(`mod${i}`, i)).flat(),
+      "ValueError: error pertama",
+      "",
+      "During handling of the above exception, another exception occurred:",
+      "",
+      "Traceback (most recent call last):",
+      ...Array.from({ length: 8 }, (_, i) => frame(`lain${i}`, i)).flat(),
+      "KeyError: 'kunci hilang'",
+    ]
+    const raw = lines.join("\n")
+    const out = compressShellOutput("python3 app.py", raw, {})
+    assert.equal(out.changed, true)
+    assert.match(out.output, /INFO mulai proses/)
+    assert.match(out.output, /INFO membaca konfigurasi/)
+    assert.match(out.output, /ValueError: error pertama/)
+    assert.match(out.output, /During handling of the above exception/)
+    assert.match(out.output, /KeyError: 'kunci hilang'/)
+    assert.ok(out.output.length < raw.length)
+  })
+
+  test("OTF-5: go vet pada command gabungan mempertahankan MARKER segmen lain", () => {
+    const lines = ["# example.com/x", ...repeat("main.go:10:2: declared and not used: x", 15), "MARKER"]
+    const out = compressShellOutput("go vet ./...; echo MARKER", lines.join("\n"), {})
+    assert.match(out.output, /go vet: 15 diagnostik di 1 file/)
+    assert.match(out.output, /MARKER/)
+    assert.equal(out.changed, true)
+    // Varian newline dan pipe juga harus terdeteksi segmen vet-nya.
+    const out2 = compressShellOutput("go vet ./...\necho MARKER2", lines.join("\n"), {})
+    assert.match(out2.output, /go vet:/)
+    assert.match(out2.output, /MARKER/)
+    const out3 = compressShellOutput("go vet ./... | tee vet.txt", lines.join("\n"), {})
+    assert.match(out3.output, /go vet:/)
+  })
+
+  test("OTF-7: JSON dari command python di-minify tanpa parse, bigint & duplicate key utuh", () => {
+    const lines = [
+      "{",
+      "  \"id\": 9007199254740993,",
+      "  \"raksasa\": 123456789012345678901234567890,",
+      "  \"duplikat\": \"pertama\",",
+      "  \"duplikat\": \"kedua\",",
+      "  \"daftar\": [",
+      ...Array.from({ length: 60 }, (_, i) => `    {"id": ${i}, "nama": "item-${i}"}${i < 59 ? "," : ""}`),
+      "  ]",
+      "}",
+    ]
+    const out = compressShellOutput("python3 cetak.py", lines.join("\n"), {})
+    assert.equal(out.reason, "json-minify")
+    // Lexeme angka dipertahankan verbatim — parse->stringify akan
+    // membulatkan 9007199254740993 menjadi 9007199254740992.
+    assert.ok(out.output.includes("9007199254740993"))
+    assert.ok(out.output.includes("123456789012345678901234567890"))
+    assert.ok(out.output.includes('"duplikat":"pertama"'))
+    assert.ok(out.output.includes('"duplikat":"kedua"'))
+  })
+
+  test("OTF-8: git -C /repo status terklasifikasi git-status", () => {
+    const raw = [
+      "On branch main",
+      "",
+      "Changes to be committed:",
+      "\tmodified:   src/main.go",
+      "",
+      "Changes not staged for commit:",
+      "\tmodified:   README.md",
+    ].join("\n")
+    const out = compressShellOutput("git -C /repo status", raw, {})
+    assert.equal(out.reason, "git-status")
+    assert.match(out.output, /branch main/)
+    assert.match(out.output, /staged \(1\)/)
+    assert.match(out.output, /unstaged \(1\)/)
+  })
+
+  test("OTF-8: kata di dalam quote tidak memberi klasifikasi palsu", () => {
+    const raw = ["--- PASS: TestA (0.00s)", "ok  \tgithub.com/x/y\t0.012s"].join("\n")
+    const out = compressShellOutput('echo "go test passed"', raw, {})
+    assert.equal(out.reason, "passthrough")
+    assert.match(out.output, /--- PASS: TestA/)
+  })
+
+  test("OTF-6: listing mempertahankan baris Permission denied dari find", () => {
+    const lines = [
+      ...Array.from({ length: 30 }, (_, i) => `src/file${i}.ts`),
+      ...Array.from({ length: 25 }, (_, i) => `src/components/c${i}.tsx`),
+      "find: 'src/secret': Permission denied",
+    ]
+    const out = compressShellOutput("find . -type f", lines.join("\n"), {})
+    assert.match(out.output, /listing: 56 entri/)
+    assert.match(out.output, /Permission denied/)
+  })
+
+  test("OTF-6: ls -R polos ter-parse per seksi direktori", () => {
+    const lines = [
+      "src:",
+      ...Array.from({ length: 30 }, (_, i) => `file${i}.ts`),
+      "",
+      "src/sub:",
+      ...Array.from({ length: 25 }, (_, i) => `c${i}.tsx`),
+    ]
+    const out = compressShellOutput("ls -R src", lines.join("\n"), {})
+    assert.match(out.output, /listing: 55 entri di 2 direktori/)
+    assert.match(out.output, /src\/: 30/)
+    assert.match(out.output, /src\/sub\/: 25/)
+  })
+
+  test("OTF-9: fingerprint berpadding+berpemisah, token dihitung per code point", () => {
+    assert.match(outputFingerprint("abc"), /^\d+:[0-9a-f]{8}:[0-9a-f]{8}$/)
+    // Emoji & CJK Ext-B adalah satu code point (length UTF-16 = 2):
+    // 1 token per code point, bukan setengahnya.
+    assert.equal(estimateTokens("😀".repeat(100)), 100)
+    assert.equal(estimateTokens("\u{20000}".repeat(100)), 100)
+    assert.ok(estimateTokens("a".repeat(100)) < 50)
+  })
+})

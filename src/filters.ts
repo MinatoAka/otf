@@ -44,11 +44,32 @@ export interface CompressResult {
   afterTokens: number
 }
 
-/** Estimasi token kasar: karakter CJK ~1 token/char, sisanya ~4 char/token. */
+/**
+ * Estimasi token kasar: karakter CJK ~1 token/code point, sisanya ~4 char/token.
+ * Dihitung per code point (bukan per unit UTF-16) supaya pasangan surrogate
+ * — emoji dan CJK Ekstensi-B di luar BMP, yang `length`-nya 2 tapi isinya
+ * satu karakter — tidak kelebihan/kekurangan hitung.
+ */
 export function estimateTokens(text: string): number {
   if (!text) return 0
-  const cjk = text.match(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]/g)?.length ?? 0
-  return Math.max(1, cjk + Math.ceil((text.length - cjk) / 4))
+  let cjk = 0
+  let points = 0
+  for (const ch of text) {
+    points++
+    const cp = ch.codePointAt(0) ?? 0
+    // BMP CJK seperti sebelumnya, plus semua code point di luar BMP
+    // (CJK Ext-B dst. serta emoji) yang cukup 1 token per code point.
+    if (
+      (cp >= 0x3040 && cp <= 0x30ff) ||
+      (cp >= 0x3400 && cp <= 0x9fff) ||
+      (cp >= 0xac00 && cp <= 0xd7af) ||
+      (cp >= 0xf900 && cp <= 0xfaff) ||
+      cp > 0xffff
+    ) {
+      cjk++
+    }
+  }
+  return Math.max(1, cjk + Math.ceil((points - cjk) / 4))
 }
 
 /** Fingerprint isi output untuk dedupe lintas panggilan dalam satu sesi. */
@@ -60,11 +81,83 @@ export function outputFingerprint(text: string): string {
     h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0
     h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0
   }
-  return `${text.length}:${h1.toString(16)}${h2.toString(16)}`
+  // padding + pemisah antar-hash: tanpa itu batas dua hash menyatu
+  // ("ab"+"c" vs "a"+"bc") dan fingerprint tidak lagi injektif per pasangannya.
+  return `${text.length}:${h1.toString(16).padStart(8, "0")}:${h2.toString(16).padStart(8, "0")}`
 }
 
 export function dedupeMarker(command: string, beforeChars: number, beforeLines: number, fingerprint: string): string {
   return `[otf] output identik dengan panggilan ${command ? `"${command}" ` : ""}sebelumnya dalam sesi ini (${beforeLines} baris, ${beforeChars} char, sidik ${fingerprint}) — tidak dikirim ulang. Jalankan perintahnya lagi bila konteks sebelumnya sudah terpotong/ter-compact.`
+}
+
+/** Ambang dedupe sesi; `enabled: false` mematikan dedupe sepenuhnya (fail-open). */
+export interface SessionDedupeThresholds {
+  minBytes: number
+  minLines: number
+  enabled?: boolean
+}
+
+/** Cache dedupe per sesi: sessionID -> (fingerprint -> perintah asal). */
+export type SessionDedupeCache = Map<string, Map<string, { command: string }>>
+
+/**
+ * Helper dedupe sesi bersama untuk jalur V2 dan V1 (OTF-10).
+ *
+ * Tiga aturan penting:
+ * - Kunci per `sessionID`: output sesi anak tidak boleh tertelan sebagai
+ *   duplikat sesi induk hanya karena isinya sama (OTF-1).
+ * - Entry yang kena hit langsung dievict (one-shot): penekanan hanya
+ *   berlaku sekali, jadi menjalankan perintah yang sama secara sadar
+ *   sesudahnya mendapat output penuh lagi — bukan penanda yang sama
+ *   selamanya (OTF-1). Dulu entry malah dipromosikan, sehingga re-run
+ *   untuk memulihkan konteks pasti kena lagi.
+ * - `enabled: false` = fail-open: hasil kompresi biasa dikembalikan
+ *   apa adanya. Dipakai saat cache tidak bisa dibersihkan dengan aman
+ *   (hook compaction gagal terdaftar di V2, atau tidak ada di V1) (OTF-2).
+ */
+export function applySessionDedupe(
+  cache: SessionDedupeCache,
+  sessionID: string,
+  command: string,
+  text: string,
+  res: CompressResult,
+  thresholds: SessionDedupeThresholds,
+): CompressResult {
+  if (thresholds.enabled === false) return res
+  const candidate = text.length >= thresholds.minBytes || text.split("\n").length >= thresholds.minLines
+  if (!candidate) return res
+
+  const key = sessionID || ""
+  let perSession = cache.get(key)
+  if (!perSession) {
+    perSession = new Map()
+    cache.set(key, perSession)
+  }
+  const fp = outputFingerprint(text)
+  const prev = perSession.get(fp)
+  if (prev) {
+    // one-shot: evict, jangan promosikan / jangan masukkan lagi.
+    perSession.delete(fp)
+    const marker = dedupeMarker(prev.command, text.length, text.split("\n").length, fp)
+    return {
+      output: marker,
+      changed: true,
+      reason: "session-dedupe",
+      beforeChars: text.length,
+      afterChars: marker.length,
+      beforeLines: text.split("\n").length,
+      afterLines: 1,
+      savedPercent: text.length ? Math.max(0, Math.round(((text.length - marker.length) / text.length) * 100)) : 0,
+      beforeTokens: estimateTokens(text),
+      afterTokens: estimateTokens(marker),
+    }
+  }
+  perSession.set(fp, { command })
+  if (perSession.size > 50) {
+    const oldest = perSession.keys().next().value
+    if (oldest) perSession.delete(oldest)
+  }
+  return res
 }
 
 const num = (v: unknown, fallback: number, min: number): number => {
@@ -501,11 +594,17 @@ function compressGoVet(lines: string[]): SpecificResult | null {
   const diagRe = /^(.+?\.go:\d+(?::\d+)?:\s*.*)$/
   const diags: string[] = []
   const headers: string[] = []
+  // Baris substantif non-diagnostik WAJIB dipertahankan: pada command
+  // gabungan (`go vet ./...; echo MARKER`, `go vet ... | tee x`) baris
+  // seperti MARKER atau ringkasan segmen lain bukan sampah vet (OTF-5).
+  // Dulu semua baris non-diagnostik hilang begitu saja.
+  const others: string[] = []
   for (const line of lines) {
     const t = line.trim()
     if (!t) continue
     if (diagRe.test(t)) diags.push(t)
     else if (t.startsWith("#")) headers.push(line)
+    else others.push(line)
   }
   if (!diags.length) return null
   const counts = new Map<string, number>()
@@ -519,37 +618,111 @@ function compressGoVet(lines: string[]): SpecificResult | null {
     deduped.push(n >= 2 ? `${d} ×${n}` : d)
   }
   const files = new Set(diags.map((d) => d.split(/:\d+/)[0]))
-  // header ringkasan hanya sepadan bila ada duplikat yang terbuang atau jumlahnya besar
-  if (deduped.length === diags.length && diags.length <= 10) return null
+  // Header ringkasan hanya sepadan bila ada duplikat yang terbuang, jumlahnya
+  // besar, atau memang ada baris segmen lain yang harus diselamatkan.
+  // (Jaring pengaman panjang di pemanggil tetap menahan hasil yang membengkak.)
+  if (deduped.length === diags.length && diags.length <= 10 && others.length === 0) return null
   return {
-    lines: [`[otf] go vet: ${diags.length} diagnostik di ${files.size} file`, ...headers, ...deduped],
+    lines: [`[otf] go vet: ${diags.length} diagnostik di ${files.size} file`, ...headers, ...deduped, ...others],
     reason: "go-vet",
   }
 }
 
+/** Pemisah chained exception Python ("During handling..." / "direct cause..."). */
+function isChainSeparator(line: string): boolean {
+  const t = line.trim()
+  return t.startsWith("During handling of the above exception") || t.startsWith("The above exception was the direct cause")
+}
+
 function compressPythonTraceback(lines: string[]): SpecificResult | null {
-  const tbIdx = lines.findIndex((l) => l.startsWith("Traceback (most recent call last):"))
-  if (tbIdx < 0) return null
-  const nonEmpty = lines.map((l, i) => ({ l, i })).filter((x) => x.l.trim())
-  const exceptionLine = nonEmpty[nonEmpty.length - 1]?.l.trim() ?? ""
-  const frameStarts: number[] = []
+  const tbStarts: number[] = []
   lines.forEach((l, i) => {
-    if (/^\s*File "/.test(l)) frameStarts.push(i)
+    if (l.startsWith("Traceback (most recent call last):")) tbStarts.push(i)
   })
-  if (!frameStarts.length) {
-    return lines.length > 10 ? { lines: [lines[tbIdx], exceptionLine], reason: "python-traceback" } : null
+  if (!tbStarts.length) return null
+
+  // Semua baris sebelum Traceback pertama adalah log biasa (mulai program,
+  // request masuk, dsb.) — jangan pernah dibuang (OTF-4).
+  const pre: string[] = lines.slice(0, tbStarts[0])
+  while (pre.length > 0 && pre[pre.length - 1].trim() === "") pre.pop()
+
+  let totalFrames = 0
+  let keptFrames = 0
+  const body: string[] = []
+  // Exception line disimpan PER blok traceback. Dulu hanya baris terakhir
+  // global yang diambil, jadi exception pertama pada chained exception hilang.
+  const exceptionLines: string[] = []
+
+  // Chained exception diperlakukan sebagai satu kesatuan: tiap segmen
+  // Traceback diringkas sendiri (frame terakhirnya), exception tiap segmen
+  // dan baris pemisah rantainya dipertahankan apa adanya.
+  for (let s = 0; s < tbStarts.length; s++) {
+    const segStart = tbStarts[s]
+    const segEnd = s + 1 < tbStarts.length ? tbStarts[s + 1] : lines.length
+    const seg = lines.slice(segStart, segEnd)
+    body.push(seg[0])
+
+    const frameStarts: number[] = []
+    seg.forEach((l, i) => {
+      if (/^\s*File "/.test(l)) frameStarts.push(i)
+    })
+    totalFrames += frameStarts.length
+
+    if (!frameStarts.length) {
+      // Tanpa frame: pertahankan segmen apa adanya (termasuk exception-nya).
+      const rest = seg.slice(1)
+      body.push(...rest)
+      const exc = rest.find((l) => l.trim() && !isChainSeparator(l))
+      if (exc) exceptionLines.push(exc.trim())
+      continue
+    }
+
+    // Post-frame pada frame terakhir: baris pertama non-kosong tanpa indent
+    // setelah frame terakhir adalah exception line segmen ini (frame dan
+    // baris sumbernya selalu ter-indent). Sesudahnya bisa menyusul pesan
+    // multiline/pemisah chain — semua dipertahankan sebagai satu blok post.
+    const lastFrameStart = frameStarts[frameStarts.length - 1]
+    let postStart = seg.length
+    for (let i = lastFrameStart + 1; i < seg.length; i++) {
+      if (seg[i].trim() && !/^\s/.test(seg[i])) {
+        postStart = i
+        break
+      }
+    }
+    if (postStart === seg.length) {
+      // Cadangan: tidak ada baris col-0; pakai baris non-kosong terakhir
+      // yang bukan pemisah chain sebagai exception segmen ini.
+      for (let i = seg.length - 1; i > lastFrameStart; i--) {
+        if (seg[i].trim() && !isChainSeparator(seg[i])) {
+          postStart = i
+          break
+        }
+      }
+    }
+
+    const frameBlocks: string[][] = frameStarts.map((fs, k) => {
+      const fe = k + 1 < frameStarts.length ? frameStarts[k + 1] : postStart
+      return seg.slice(fs, Math.max(fs + 1, fe))
+    })
+    const keepBlocks = frameBlocks.slice(-3)
+    keptFrames += keepBlocks.length
+    body.push(...keepBlocks.flat())
+
+    const post = seg.slice(postStart)
+    while (post.length > 0 && post[post.length - 1].trim() === "") post.pop()
+    body.push(...post)
+    const exc = post.find((l) => l.trim() && !isChainSeparator(l))
+    if (exc) exceptionLines.push(exc.trim())
   }
-  const blocks: string[][] = frameStarts.map((start, k) => {
-    const end = k + 1 < frameStarts.length ? frameStarts[k + 1] : lines.length - 1
-    return lines.slice(start, Math.max(start + 1, end)).filter((l) => l.trim() !== exceptionLine || start === frameStarts[frameStarts.length - 1])
-  })
-  const keep = blocks.slice(-3)
-  const keptLines = keep.flat()
-  const out = [
-    `[otf] traceback Python diringkas: ${frameStarts.length} frame (menampilkan ${keep.length} terakhir)`,
-    ...keptLines,
-    ...(exceptionLine && !keptLines.includes(exceptionLine) ? [exceptionLine] : []),
-  ]
+
+  const header = `[otf] traceback Python diringkas: ${totalFrames} frame (menampilkan ${keptFrames} terakhir)`
+  const out = [...pre, header, ...body]
+  // Jaring pengaman: exception tiap segmen wajib ada di hasil (pertama +
+  // terakhir minimal). Secara konstruksi sudah masuk via blok post; bila
+  // ada yang lolos saringan di atas, tambahkan eksplisit di akhir.
+  for (const e of exceptionLines) {
+    if (e && !out.some((l) => l.trim() === e)) out.push(e)
+  }
   return out.length < lines.length ? { lines: out, reason: "python-traceback" } : null
 }
 
@@ -558,10 +731,68 @@ function compressListing(lines: string[]): SpecificResult | null {
     .map((l) => l.trim().replace(/^[│├└─┬─\s]+/, ""))
     .filter(Boolean)
   if (entries.length < 40) return null
+  // Selamatkan baris error seperti genericCompress: baris `find:
+  // '...': Permission denied` adalah anggota "grup" yang bisa tersampling
+  // hilang saat daftar diringkas per direktori (OTF-6). `isErrorLine` belum
+  // mengenal "Permission denied", jadi deteksinya diperluas khusus di
+  // listing — lebih aman menyelamatkan daripada mengubur error.
+  const isListingError = (e: string): boolean =>
+    isErrorLine(e) || /permission denied|no such file or directory|input\/output error/i.test(e)
+
+  // `ls -R` polos: seksi per direktori ("path:" lalu nama file polos). Bentuk
+  // datar di bawah tidak akan pernah cocok dengannya — nama file ls -R tidak
+  // mengandung "/" sehingga rasio pathLike selalu gagal. Parsingnya murah:
+  // header seksi hanya muncul di awal output / setelah baris kosong.
+  // (Tree polos tidak ditangani: struktur indentasinya mahal dan mudah salah.)
+  {
+    const lsGroups = new Map<string, string[]>()
+    const lsErrors: string[] = []
+    let curDir: string | null = null
+    let lsTotal = 0
+    let lsSingleToken = 0
+    for (const rawLine of lines) {
+      const t = rawLine.trim().replace(/^[│├└─┬─\s]+/, "")
+      if (!t) {
+        curDir = null
+        continue
+      }
+      if (isListingError(t)) {
+        lsErrors.push(t)
+        continue
+      }
+      if (curDir === null && t.endsWith(":")) {
+        curDir = t.slice(0, -1)
+        if (!lsGroups.has(curDir)) lsGroups.set(curDir, [])
+        continue
+      }
+      if (curDir !== null) {
+        lsGroups.get(curDir)!.push(t)
+        lsTotal++
+        if (!/\s/.test(t)) lsSingleToken++
+      }
+    }
+    if (lsGroups.size > 0 && lsTotal >= 40 && lsSingleToken / lsTotal >= 0.8) {
+      const out = [`[otf] listing: ${lsTotal + lsErrors.length} entri di ${lsGroups.size} direktori`]
+      if (lsErrors.length > 0) {
+        out.push("[otf] baris error dari listing:")
+        out.push(...lsErrors)
+      }
+      for (const dir of [...lsGroups.keys()].sort()) {
+        const names = lsGroups.get(dir)!
+        if (names.length === 0) continue
+        const shown = names.slice(0, 3).join(", ")
+        out.push(`${dir}/: ${names.length}${names.length > 3 ? ` — ${shown} (+${names.length - 3} lainnya)` : ` — ${shown}`}`)
+      }
+      if (out.length > 1) return { lines: out, reason: "listing" }
+    }
+  }
+
   const pathLike = entries.filter((e) => !/\s/.test(e) && e.includes("/")).length
   if (pathLike / entries.length < 0.8) return null
+  const errorEntries = entries.filter((e) => isListingError(e))
   const groups = new Map<string, string[]>()
   for (const e of entries) {
+    if (isListingError(e)) continue
     const slash = e.lastIndexOf("/")
     const dir = slash >= 0 ? e.slice(0, slash) : "."
     const base = slash >= 0 ? e.slice(slash + 1) : e
@@ -569,6 +800,10 @@ function compressListing(lines: string[]): SpecificResult | null {
     groups.get(dir)!.push(base)
   }
   const out = [`[otf] listing: ${entries.length} entri di ${groups.size} direktori`]
+  if (errorEntries.length > 0) {
+    out.push("[otf] baris error dari listing:")
+    out.push(...errorEntries)
+  }
   for (const dir of [...groups.keys()].sort()) {
     const names = groups.get(dir)!
     const shown = names.slice(0, 3).join(", ")
@@ -577,12 +812,44 @@ function compressListing(lines: string[]): SpecificResult | null {
   return { lines: out, reason: "listing" }
 }
 
+/**
+ * Minify JSON hanya dengan membuang whitespace DI LUAR string.
+ * Lexeme angka dan urutan kunci dipertahankan verbatim: pendekatan
+ * parse->stringify lama menggerus presisi di atas 2^53 (9007199254740993
+ * menjadi ...992) dan membuang duplicate key diam-diam (OTF-7).
+ */
+function minifyJsonWhitespace(text: string): string {
+  let out = ""
+  let inString = false
+  let escaped = false
+  for (const ch of text) {
+    if (inString) {
+      out += ch
+      if (escaped) escaped = false
+      else if (ch === "\\") escaped = true
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === '"') {
+      inString = true
+      out += ch
+      continue
+    }
+    if (ch === " " || ch === "\n" || ch === "\r" || ch === "\t") continue
+    out += ch
+  }
+  return out
+}
+
 function compressJsonMinify(text: string): SpecificResult | null {
   const trimmed = text.trim()
   if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return null
   try {
-    const parsed = JSON.parse(trimmed)
-    const minified = JSON.stringify(parsed)
+    // Parse hanya sebagai gerbang validasi — hasilnya dibuang. Yang
+    // dikembalikan adalah teks asli yang di-whitespace-minify, supaya
+    // bigint di atas 2^53 dan duplicate key lolos utuh (OTF-7).
+    JSON.parse(trimmed)
+    const minified = minifyJsonWhitespace(trimmed)
     if (minified.length > 50000 || minified.length >= text.length * 0.9) return null
     return { lines: [minified], reason: "json-minify" }
   } catch {
@@ -732,6 +999,23 @@ function genericCompress(
 // ---------------------------------------------------------------------------
 
 function toolResult(raw: string, output: string, reason: string, opts: ResolvedOptions): CompressResult {
+  // Jaring pengaman (OTF-3): jalur shell sudah punya guard serupa, jalur
+  // grep/glob belum — pengelompokan per file bisa saja EXPAND output
+  // (header per file + footer statistik) alih-alih memangkasnya.
+  if (output.length >= raw.length) {
+    return {
+      output: raw,
+      changed: false,
+      reason: "passthrough",
+      beforeChars: raw.length,
+      afterChars: raw.length,
+      beforeLines: splitLines(raw).length,
+      afterLines: splitLines(raw).length,
+      savedPercent: 0,
+      beforeTokens: estimateTokens(raw),
+      afterTokens: estimateTokens(raw),
+    }
+  }
   let out = output
   if (opts.stats && raw.length - out.length > 150) {
     const pct = Math.round(((raw.length - out.length) / raw.length) * 100)
@@ -831,25 +1115,64 @@ export function compressGlobOutput(text: string, rawOptions?: Record<string, unk
 // klasifikasi command
 // ---------------------------------------------------------------------------
 
-function classifySegment(c: string): string {
-  if (/\bgit\s+(?:-\S+\s+)*status\b/.test(c)) return "git-status"
-  if (/\bgit\s+(?:-\S+\s+)*log\b/.test(c)) return "git-log"
-  if (/\bgit\s+(?:-\S+\s+)*diff\b/.test(c)) return "git-diff"
+/**
+ * Netralkan isi string quoted menjadi `""` sebelum klasifikasi, supaya
+ * kata di dalam quote tidak memberi false-positive:
+ * `echo "go test passed"` harusnya generic, bukan go-test (OTF-8).
+ * Tokennya tetap ada sebagai `""` agar argumen quoted (mis. path pada
+ * `git -C "/repo saya" status`) tetap terhitung satu token.
+ */
+function stripQuotedStrings(command: string): string {
+  let out = ""
+  let quote = ""
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]
+    if (quote) {
+      if (c === quote && command[i - 1] !== "\\") quote = ""
+      continue
+    }
+    if (c === '"' || c === "'") {
+      quote = c
+      out += '""'
+      continue
+    }
+    out += c
+  }
+  return out
+}
+
+// Opsi global git bisa membawa nilai: `-C <path>`, `-c <key>=<val>`,
+// `--git-dir <path>` — pola lama `(?:-\S+\s+)*` gagal pada `git -C /repo
+// status` karena `/repo` bukan token ber-awalan `-` (OTF-8).
+const GIT_OPTS = String.raw`(?:(?:-C|-c|--git-dir|--work-tree|--namespace)\s+\S+\s+|-\S+\s+)*`
+
+function classifySegment(rawSeg: string): string {
+  const c = stripQuotedStrings(rawSeg)
+  if (new RegExp(String.raw`\bgit\s+${GIT_OPTS}status\b`).test(c)) return "git-status"
+  if (new RegExp(String.raw`\bgit\s+${GIT_OPTS}log\b`).test(c)) return "git-log"
+  if (new RegExp(String.raw`\bgit\s+${GIT_OPTS}diff\b`).test(c)) return "git-diff"
   if (/\bgo\s+test\b/.test(c)) return "go-test"
   if (/\bcargo\s+test\b/.test(c)) return "cargo-test"
   if (/\bcargo\s+(build|clippy|check)\b/.test(c)) return "cargo-build"
-  if (/\bpytest\b/.test(c) || /\bpython3?\s+-m\s+pytest\b/.test(c)) return "pytest"
+  // Alt `-m pytest` dihapus: `\bpytest\b` sudah cocok di kata pytest-nya (OTF-8 cabang mati).
+  if (/\bpytest\b/.test(c)) return "pytest"
   if (/\bgo\s+vet\b/.test(c)) return "go-vet"
   if (/\bpython3?\b/.test(c)) return "python-traceback"
   if (/(?:^|\s)(?:ls|find|tree)\s/.test(c)) return "listing"
   if (/\b(jest|vitest|mocha)\b/.test(c) || /\bbun\s+test\b/.test(c) || /\bdeno\s+test\b/.test(c)) return "node-test"
   if (/\b(?:npm|pnpm|yarn)\s+(?:run\s+)?test\b/.test(c)) return "node-test"
-  if (/\bgo\s+(vet|build)\b/.test(c) || /\btsc\b/.test(c)) return "build"
+  // Alt `go vet` di cabang ini mati (sudah ditangani di atas) — sisakan build saja (OTF-8).
+  if (/\bgo\s+build\b/.test(c) || /\btsc\b/.test(c)) return "build"
   if (/\b(?:npm|pnpm|yarn|bun)\s+.*\b(build|test)\b/.test(c) || /\bmake\b/.test(c)) return "build"
   return "generic"
 }
 
-/** Pecah command gabungan pada && / || / ; di luar quote. */
+/**
+ * Pecah command gabungan pada && / || / ; / newline / | di luar quote.
+ * Newline dan pipe ikut jadi pemisah supaya command gabungan seperti
+ * `go vet ./...\necho MARKER` atau `go vet ... | tee x` tidak kehilangan
+ * segmen lain hanya karena pisahannya bukan `;`/`&&` (OTF-5).
+ */
 function splitCommandSegments(command: string): string[] {
   const segments: string[] = []
   let quote = ""
@@ -869,7 +1192,7 @@ function splitCommandSegments(command: string): string[] {
       segments.push(command.slice(start, i))
       i++
       start = i + 1
-    } else if (c === ";") {
+    } else if (c === ";" || c === "\n" || c === "|") {
       segments.push(command.slice(start, i))
       start = i + 1
     }
@@ -884,7 +1207,9 @@ function splitCommandSegments(command: string): string[] {
  * karena prioritas regex lama.
  */
 function classify(command: string): string {
-  for (const seg of splitCommandSegments(command)) {
+  // Quote dinetralkan sebelum pecah segmen: pemisah di dalam quote
+  // (mis. `echo "a; go test"`) bukan pemisah command sungguhan (OTF-8).
+  for (const seg of splitCommandSegments(stripQuotedStrings(command))) {
     const kind = classifySegment(seg)
     if (kind !== "generic") return kind
   }
@@ -931,7 +1256,16 @@ export function compressShellOutput(
   const candidate = lines.length >= opts.minLines || text.length >= opts.minBytes
 
   let specific: SpecificResult | null = null
-  switch (kind) {
+  // JSON dicek dari bentuknya SEBELUM switch per-kind (OTF-7): dulu hanya
+  // cabang default yang mencoba minify, jadi output JSON dari command
+  // python (terklasifikasi python-traceback) tidak pernah sampai ke sana.
+  // compressJsonMinify tetap menjadi gerbangnya: bentuk tak diawali {/[
+  // atau JSON tak valid / tak hemat -> null, switch normal yang berjalan.
+  const trimmedText = text.trim()
+  if (trimmedText.startsWith("{") || trimmedText.startsWith("[")) {
+    specific = compressJsonMinify(text)
+  }
+  if (!specific) switch (kind) {
     case "go-test":
       specific = compressGoTest(lines)
       break
@@ -968,7 +1302,9 @@ export function compressShellOutput(
       specific = compressListing(lines)
       break
     default:
-      specific = candidate ? compressJsonMinify(text) : null
+      // JSON sudah dicek di atas sebelum switch; di sini tidak perlu lagi.
+      specific = null
+      break
   }
 
   let resultLines: string[] | null = null

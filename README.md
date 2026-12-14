@@ -44,7 +44,7 @@ otf/
 │   ├── filters.ts             Semua kompresi murni: klasifikasi per-segment, format khusus, generik, grep/glob, JSON, token
 │   ├── rpc.ts                 Kontrak RPC statistik sesi untuk TUI part
 │   └── tui.tsx                Penanda footer, toast, dan perintah /otf
-├── test/                      41 test: filters.test.ts + plugin.test.ts (mock ctx V2/V1)
+├── test/                      54 test: filters.test.ts + plugin.test.ts (mock ctx V2/V1)
 ├── install.sh                 Installer curl | sh
 ├── package.json
 └── README.md                  File ini

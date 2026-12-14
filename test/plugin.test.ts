@@ -223,6 +223,80 @@ describe("optimasi: dedupe sesi + grep opt-in", () => {
     assert.match(event.result.output, /grep: 30 match di 1 file/)
     assert.equal(event.result.metadata.otf.reason, "grep-group")
   })
+
+  test("OTF-1: output sama di sessionID berbeda tidak tertelan dedupe sesi lain", async () => {
+    const hooks = await loadPlugin()
+    const raw = Array.from({ length: 300 }, (_, i) => `baris-${i}`).join("\n")
+    const runOnce = async (id: string, sessionID: string) => {
+      await hooks["execute.before"]({ tool: "shell", id, sessionID, input: { command: "seq 1 300" } })
+      const event: any = { tool: "shell", id, sessionID, input: { command: "seq 1 300" }, status: "completed", result: { output: raw, metadata: {} } }
+      await hooks["execute.after"](event)
+      return event.result
+    }
+    const induk = await runOnce("s1", "ses-induk")
+    assert.match(induk.output, /hemat/)
+    // Sesi anak dengan output identik: output penuh (terkompresi), bukan penanda induk.
+    const anak = await runOnce("s2", "ses-anak")
+    assert.doesNotMatch(anak.output, /output identik dengan panggilan/)
+    assert.notEqual(anak.metadata.otf.reason, "session-dedupe")
+    assert.match(anak.output, /hemat/)
+    // Di sesi yang sama barulah dedupe berlaku.
+    const keduaDiInduk = await runOnce("s3", "ses-induk")
+    assert.match(keduaDiInduk.output, /output identik dengan panggilan/)
+    assert.equal(keduaDiInduk.metadata.otf.reason, "session-dedupe")
+  })
+
+  test("OTF-1: hit dedupe dievict (one-shot) — re-run sadar berikutnya mendapat output penuh", async () => {
+    const hooks = await loadPlugin()
+    const raw = Array.from({ length: 300 }, (_, i) => `baris-${i}`).join("\n")
+    const runOnce = async (id: string) => {
+      await hooks["execute.before"]({ tool: "shell", id, sessionID: "ses-evict", input: { command: "seq 1 300" } })
+      const event: any = { tool: "shell", id, sessionID: "ses-evict", input: { command: "seq 1 300" }, status: "completed", result: { output: raw, metadata: {} } }
+      await hooks["execute.after"](event)
+      return event.result
+    }
+    assert.match((await runOnce("e1")).output, /hemat/)
+    const hit = await runOnce("e2")
+    assert.equal(hit.metadata.otf.reason, "session-dedupe")
+    // Entry sudah dievict saat hit, jadi panggilan berikutnya TIDAK kena
+    // penanda yang sama selamanya — output penuh dikembalikan lagi.
+    const rerun = await runOnce("e3")
+    assert.notEqual(rerun.metadata.otf.reason, "session-dedupe")
+    assert.doesNotMatch(rerun.output, /output identik dengan panggilan/)
+    assert.match(rerun.output, /hemat/)
+  })
+
+  test("OTF-2: registrasi hook compaction gagal menonaktifkan dedupe (fail-open)", async () => {
+    const hooks: Record<string, (event: any) => Promise<void> | void> = {}
+    const ctx: any = {
+      app: { version: "test" },
+      options: {},
+      tool: {
+        hook: async (name: string, cb: (event: any) => Promise<void> | void) => {
+          hooks[name] = cb
+          return { dispose: async () => {} }
+        },
+      },
+      session: {
+        hook: async () => {
+          throw new Error("compaction tidak bisa didaftar")
+        },
+      },
+    }
+    await (plugin as any).setup(ctx)
+    const raw = Array.from({ length: 300 }, (_, i) => `baris-${i}`).join("\n")
+    const runOnce = async (id: string) => {
+      await hooks["execute.before"]({ tool: "shell", id, sessionID: "ses-x", input: { command: "seq 1 300" } })
+      const event: any = { tool: "shell", id, sessionID: "ses-x", input: { command: "seq 1 300" }, status: "completed", result: { output: raw, metadata: {} } }
+      await hooks["execute.after"](event)
+      return event.result
+    }
+    assert.match((await runOnce("f1")).output, /hemat/)
+    const kedua = await runOnce("f2")
+    // Dedupe mati: panggilan identik kedua tetap dikompresi biasa, bukan penanda.
+    assert.notEqual(kedua.metadata.otf.reason, "session-dedupe")
+    assert.match(kedua.output, /hemat/)
+  })
 })
 
 describe("shim V1", () => {
@@ -237,5 +311,21 @@ describe("shim V1", () => {
     await hooks["tool.execute.after"]({ callID: "v1" }, output)
     assert.match(output.output, /\[otf\] hemat/)
     assert.ok(output.metadata.otf)
+  })
+
+  test("OTF-2: dedupe dimatikan di V1 — output identik kedua tidak jadi penanda", async () => {
+    const hooks = await (plugin as any).server()
+    const raw = Array.from({ length: 300 }, (_, i) => `z-${i}`).join("\n")
+    const runOnce = async (callID: string) => {
+      await hooks["tool.execute.before"]({ callID }, { args: { command: "seq 1 300" } })
+      const output: any = { title: "shell", output: raw, metadata: {} }
+      await hooks["tool.execute.after"]({ callID }, output)
+      return output
+    }
+    assert.match((await runOnce("v1a")).output, /\[otf\] hemat/)
+    const kedua = await runOnce("v1b")
+    assert.doesNotMatch(kedua.output, /output identik dengan panggilan/)
+    assert.notEqual(kedua.metadata.otf.reason, "session-dedupe")
+    assert.match(kedua.output, /\[otf\] hemat/)
   })
 })

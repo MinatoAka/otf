@@ -1,14 +1,13 @@
 import { Plugin } from "@opencode/plugin"
 import {
+  applySessionDedupe,
   compressGlobOutput,
   compressGrepOutput,
   compressShellOutput,
-  dedupeMarker,
-  estimateTokens,
   extractCommand,
-  outputFingerprint,
   resolveOptions,
   type CompressResult,
+  type SessionDedupeCache,
 } from "./filters.ts"
 import { OtfRpc, type OtfStats } from "./rpc.ts"
 
@@ -103,44 +102,33 @@ export default {
 
       if (!options.enabled) return
 
-      // Dedupe output identik dalam satu sesi: panggilan yang sama
-      // persis tidak dikirim ulang ke konteks. Cache dibersihkan saat
-      // compaction, karena output lama mungkin sudah tidak ada di konteks.
-      const seenOutputs = new Map<string, { command: string }>()
-      const dedupe = (command: string, text: string, res: CompressResult): CompressResult => {
-        const candidate = text.length >= options.minBytes || text.split("\n").length >= options.minLines
-        if (!candidate) return res
-        const fp = outputFingerprint(text)
-        const prev = seenOutputs.get(fp)
-        if (prev) {
-          seenOutputs.delete(fp)
-          seenOutputs.set(fp, prev)
-          const marker = dedupeMarker(prev.command, text.length, text.split("\n").length, fp)
-          return {
-            output: marker,
-            changed: true,
-            reason: "session-dedupe",
-            beforeChars: text.length,
-            afterChars: marker.length,
-            beforeLines: text.split("\n").length,
-            afterLines: 1,
-            savedPercent: text.length ? Math.max(0, Math.round(((text.length - marker.length) / text.length) * 100)) : 0,
-            beforeTokens: estimateTokens(text),
-            afterTokens: estimateTokens(marker),
-          }
-        }
-        seenOutputs.set(fp, { command })
-        if (seenOutputs.size > 50) {
-          const oldest = seenOutputs.keys().next().value
-          if (oldest) seenOutputs.delete(oldest)
-        }
-        return res
-      }
-      try {
-        if (typeof ctx.session?.hook === "function") {
+      // Dedupe output identik dalam sesi yang sama: panggilan yang sama
+      // persis tidak dikirim ulang ke konteks. Logic-nya bersama jalur V1
+      // lewat applySessionDedupe (OTF-10), dengan cache per sessionID dan
+      // evict-on-hit one-shot (OTF-1: sesi anak tidak tertelan sesi induk,
+      // re-run sadar sesudah hit mendapat output penuh lagi).
+      const seenOutputs: SessionDedupeCache = new Map()
+      // Fail-open (OTF-2): cache dedupe hanya aman bila dibersihkan saat
+      // compaction. Kalau registrasi hook-nya gagal, matikan dedupe
+      // sekalian dan log — jangan diam-diam membiarkannya tak terlindungi.
+      let dedupeEnabled = true
+      if (typeof ctx.session?.hook === "function") {
+        try {
           await ctx.session.hook("compaction", () => seenOutputs.clear())
+        } catch (err) {
+          dedupeEnabled = false
+          console.error("[otf] registrasi hook compaction gagal — dedupe sesi dinonaktifkan (fail-open):", err)
         }
-      } catch {}
+      } else {
+        dedupeEnabled = false
+        console.error("[otf] ctx.session.hook tidak tersedia — dedupe sesi dinonaktifkan (fail-open)")
+      }
+      const dedupe = (sessionID: unknown, command: string, text: string, res: CompressResult): CompressResult =>
+        applySessionDedupe(seenOutputs, typeof sessionID === "string" ? sessionID : String(sessionID ?? ""), command, text, res, {
+          minBytes: options.minBytes,
+          minLines: options.minLines,
+          enabled: dedupeEnabled,
+        })
 
       await ctx.tool.hook("execute.before", (event) => {
         if (!options.tools.includes(event.tool)) return
@@ -148,7 +136,10 @@ export default {
       })
 
       await ctx.tool.hook("execute.after", (event) => {
-        const command = take(event.id) ?? extractCommand(event.input)
+        // `||` bukan `??` (OTF-10): extractCommand mengembalikan "" bila
+        // tak ada command, dan "" lolos dari `??` — fallback ke nama tool
+        // jadi tak pernah tercapai dengan ??.
+        const command = take(event.id) || extractCommand(event.input) || event.tool
         try {
           if (event.status !== "completed") return
           if (!options.tools.includes(event.tool)) return
@@ -163,7 +154,7 @@ export default {
               : event.tool === "glob"
                 ? compressGlobOutput(text, ctx.options as Record<string, unknown>)
                 : compressShellOutput(command, text, ctx.options as Record<string, unknown>, "completed")
-          res = dedupe(command, text, res)
+          res = dedupe(event.sessionID, command, text, res)
           if (!res.changed) return
 
           stats.compressed++
@@ -204,13 +195,22 @@ export default {
 
   // Dukungan OpenCode V1 dari entrypoint yang sama (V2 mengabaikan `server()`).
   async server() {
-    const seenOutputs = new Map<string, { command: string }>()
+    // V1 (OTF-2): shim ini hanya mendaftarkan tool.execute.before/after —
+    // tidak ada hook compaction yang bisa diandalkan untuk membersihkan
+    // cache dedupe, jadi dedupe SENGAJA dimatikan di V1 (fail-open lewat
+    // helper yang sama, OTF-10). Tanpa pembersihan pasca-compaction,
+    // penanda dedupe bisa menunjuk output yang sudah tidak ada di konteks.
+    // Kompresi biasa tetap berjalan; ambangnya dari resolveOptions,
+    // bukan angka hardcoded lokal seperti sebelumnya.
+    const seenOutputs: SessionDedupeCache = new Map()
+    const defaults = resolveOptions({})
     const hooks: Record<string, (input: any, output: any) => Promise<void>> = {
       "tool.execute.before": async (input: any, output: any) => {
         remember(input?.callID ?? input?.id, extractCommand(output?.args ?? input?.args) || input?.tool || "shell")
       },
       "tool.execute.after": async (input: any, output: any) => {
-        const command = take(input?.callID ?? input?.id) ?? extractCommand(output?.args) ?? input?.tool
+        // `||` bukan `??`: extractCommand bisa "" dan itu lolos dari ?? (OTF-10).
+        const command = take(input?.callID ?? input?.id) || extractCommand(output?.args) || input?.tool
         try {
           if (!command || typeof output?.output !== "string") return
           const toolName = typeof input?.tool === "string" ? input.tool : ""
@@ -220,35 +220,14 @@ export default {
               : toolName === "glob"
                 ? compressGlobOutput(output.output, {})
                 : compressShellOutput(command, output.output, {}, "completed")
-          const text = output.output
-          const candidate = text.length >= 1200 || text.split("\n").length >= 25
-          if (candidate) {
-            const fp = outputFingerprint(text)
-            const prev = seenOutputs.get(fp)
-            if (prev) {
-              const marker = dedupeMarker(prev.command, text.length, text.split("\n").length, fp)
-              res = {
-                output: marker,
-                changed: true,
-                reason: "session-dedupe",
-                beforeChars: text.length,
-                afterChars: marker.length,
-                beforeLines: text.split("\n").length,
-                afterLines: 1,
-                savedPercent: text.length ? Math.max(0, Math.round(((text.length - marker.length) / text.length) * 100)) : 0,
-                beforeTokens: estimateTokens(text),
-                afterTokens: estimateTokens(marker),
-              }
-              seenOutputs.delete(fp)
-              seenOutputs.set(fp, prev)
-            } else {
-              seenOutputs.set(fp, { command })
-              if (seenOutputs.size > 50) {
-                const oldest = seenOutputs.keys().next().value
-                if (oldest) seenOutputs.delete(oldest)
-              }
-            }
-          }
+          res = applySessionDedupe(
+            seenOutputs,
+            typeof input?.sessionID === "string" ? input.sessionID : "",
+            command,
+            output.output,
+            res,
+            { minBytes: defaults.minBytes, minLines: defaults.minLines, enabled: false },
+          )
           if (!res.changed) return
           output.output = res.output
           output.metadata = {
