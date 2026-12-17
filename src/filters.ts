@@ -165,6 +165,52 @@ const num = (v: unknown, fallback: number, min: number): number => {
   return Math.max(min, n)
 }
 
+/**
+ * Tool yang TIDAK PERNAH dikompresi walau masuk daftar `tools` secara tidak
+ * sengaja: `read` (isi file harus utuh untuk edit berikutnya), `edit`/`write`
+ * (output kecil, hasil operasi), `question`/`skill` (prompt terstruktur).
+ * Pengaman terakhir sebelum kompresi jalan.
+ */
+export const HARD_BLOCKED_TOOLS = new Set(["read", "edit", "write", "question", "skill"])
+
+/**
+ * Pencocokan nama tool terhadap daftar pola config. Pola polos = cocok
+ * persis; pola berawalan `*` di akhir = prefix (mis. `builder_*`).
+ * Tool yang terblokir keras tidak pernah cocok, apa pun polanya.
+ */
+export function matchTool(tool: string, patterns: string[]): boolean {
+  if (!tool || HARD_BLOCKED_TOOLS.has(tool)) return false
+  for (const p of patterns) {
+    if (p.endsWith("*")) {
+      if (tool.startsWith(p.slice(0, -1))) return true
+    } else if (tool === p) {
+      return true
+    }
+  }
+  return false
+}
+
+/**
+ * Tool "soft": outputnya terstruktur dan isinya adalah tujuan panggilan
+ * (hasil plugin lain, halaman web). Untuk tool ini hanya minify JSON,
+ * pembersihan ANSI/CR, dedupe baris, dan pemotongan baris raksasa yang
+ * diterapkan — TANPA pemotongan head+tail yang membuang isi tengah.
+ */
+export function isSoftTool(tool: string): boolean {
+  return (
+    tool === "webfetch" ||
+    tool.startsWith("builder_") ||
+    tool.startsWith("reviewer_") ||
+    tool.startsWith("deployer_") ||
+    tool.startsWith("memory_")
+  )
+}
+
+/** Opsi untuk jalur soft: ambang potong dinaikkan raksasa supaya isi tidak terbuang. */
+export function softOptions(rawOptions?: Record<string, unknown> | null): Record<string, unknown> {
+  return { ...(rawOptions ?? {}), maxLines: 100000, headLines: 100000, tailLines: 100000 }
+}
+
 export function resolveOptions(input?: Record<string, unknown> | null): ResolvedOptions {
   const o = (input ?? {}) as RawOptions
   const tools = Array.isArray(o.tools)

@@ -7,8 +7,10 @@ import {
   estimateTokens,
   extractCommand,
   isErrorLine,
+  matchTool,
   outputFingerprint,
   resolveOptions,
+  softOptions,
   stripAnsi,
 } from "../src/filters.ts"
 
@@ -511,6 +513,34 @@ describe("regresi audit OTF", () => {
     assert.match(r.output, /worker heartbeat ok ×8/)
     // Baris "}" tidak pernah ikut diringkas sebagai duplikat log-like.
     assert.equal(r.output.split("\n").filter((l) => l.trim() === "}").length, 8)
+  })
+
+  test("matchTool: wildcard prefix cocok, persis cocok, blocklist selalu menolak", () => {
+    assert.equal(matchTool("builder_tui_capture", ["builder_*"]), true)
+    assert.equal(matchTool("shell", ["shell"]), true)
+    assert.equal(matchTool("shell", ["bash"]), false)
+    assert.equal(matchTool("read", ["read", "*"]), false)
+    assert.equal(matchTool("edit", ["*"]), false)
+    assert.equal(matchTool("write", ["write"]), false)
+    assert.equal(matchTool("skill", ["skill_*"]), false)
+    assert.equal(matchTool("question", ["question"]), false)
+  })
+
+  test("jalur soft: JSON plugin di-minify lossless tanpa memotong isi", () => {
+    const data = { hasil: Array.from({ length: 300 }, (_, i) => ({ id: i, nama: `item-${i}` })) }
+    const raw = JSON.stringify(data, null, 2)
+    const r = compressShellOutput("builder_tui_capture", raw, softOptions({}), "completed")
+    assert.equal(r.reason, "json-minify")
+    const parsed = JSON.parse(r.output.replace(/\n\[otf\] hemat.*$/, ""))
+    assert.equal(parsed.hasil.length, 300)
+    assert.equal(parsed.hasil[299].nama, "item-299")
+  })
+
+  test("jalur soft: teks plugin panjang tidak dipotong head+tail", () => {
+    const raw = Array.from({ length: 400 }, (_, i) => `baris hasil plugin nomor ${i}`).join("\n")
+    const r = compressShellOutput("memory_catalog", raw, softOptions({}), "completed")
+    assert.match(r.output, /nomor 200/)
+    assert.doesNotMatch(r.output, /baris dihilangkan/)
   })
 
   test("OTF-9: fingerprint berpadding+berpemisah, token dihitung per code point", () => {

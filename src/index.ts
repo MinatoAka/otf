@@ -1,11 +1,15 @@
 import { Plugin } from "@opencode/plugin"
 import {
+  HARD_BLOCKED_TOOLS,
   applySessionDedupe,
   compressGlobOutput,
   compressGrepOutput,
   compressShellOutput,
   extractCommand,
+  isSoftTool,
+  matchTool,
   resolveOptions,
+  softOptions,
   type CompressResult,
   type SessionDedupeCache,
 } from "./filters.ts"
@@ -131,7 +135,7 @@ export default {
         })
 
       await ctx.tool.hook("execute.before", (event) => {
-        if (!options.tools.includes(event.tool)) return
+        if (!matchTool(event.tool, options.tools)) return
         remember(event.id, extractCommand(event.input) || event.tool)
       })
 
@@ -142,7 +146,7 @@ export default {
         const command = take(event.id) || extractCommand(event.input) || event.tool
         try {
           if (event.status !== "completed") return
-          if (!options.tools.includes(event.tool)) return
+          if (!matchTool(event.tool, options.tools)) return
           if (!command) return
 
           const text = readResultText(event.result)
@@ -153,7 +157,10 @@ export default {
               ? compressGrepOutput(text, ctx.options as Record<string, unknown>)
               : event.tool === "glob"
                 ? compressGlobOutput(text, ctx.options as Record<string, unknown>)
-                : compressShellOutput(command, text, ctx.options as Record<string, unknown>, "completed")
+                : isSoftTool(event.tool)
+                  ? // Tool plugin/web: hanya minify+dedupe+cleanup, isi tengah tidak dibuang.
+                    compressShellOutput(command, text, softOptions(ctx.options as Record<string, unknown>), "completed")
+                  : compressShellOutput(command, text, ctx.options as Record<string, unknown>, "completed")
           res = dedupe(event.sessionID, command, text, res)
           if (!res.changed) return
 
@@ -214,12 +221,16 @@ export default {
         try {
           if (!command || typeof output?.output !== "string") return
           const toolName = typeof input?.tool === "string" ? input.tool : ""
+          // Blocklist keras berlaku juga di V1: read/edit/write tidak pernah dikompresi.
+          if (HARD_BLOCKED_TOOLS.has(toolName)) return
           let res =
             toolName === "grep"
               ? compressGrepOutput(output.output, {})
               : toolName === "glob"
                 ? compressGlobOutput(output.output, {})
-                : compressShellOutput(command, output.output, {}, "completed")
+                : isSoftTool(toolName)
+                  ? compressShellOutput(command, output.output, softOptions({}), "completed")
+                  : compressShellOutput(command, output.output, {}, "completed")
           res = applySessionDedupe(
             seenOutputs,
             typeof input?.sessionID === "string" ? input.sessionID : "",
