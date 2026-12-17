@@ -1,15 +1,15 @@
 # Hasil Test & Demo OTF
 
-Dokumentasi hasil pengujian OTF (OpenCode Token Filter), diperbarui
-12 Desember 2026. Semua angka di halaman ini berasal dari output asli —
+Dokumentasi hasil pengujian OTF (OpenCode Token Filter) **v0.4.0**,
+diperbarui 17 Desember 2026. Semua angka di halaman ini berasal dari output asli —
 footer `[otf] hemat ...%` yang ditulis plugin itu sendiri, bukan hitungan manual.
 
 ## Ringkasan hasil
 
 | Jenis pengujian | Hasil |
 |---|---|
-| Unit test filter kompresi (`test/filters.test.ts`) | ✅ 21/21 lolos |
-| Wiring hook plugin V2 + shim V1 + statistik RPC dengan mock context (`test/plugin.test.ts`) | ✅ 8/8 lolos |
+| Unit test filter kompresi (`test/filters.test.ts`) | ✅ 46/46 lolos |
+| Wiring hook plugin V2 + shim V1 + statistik RPC dengan mock context (`test/plugin.test.ts`) | ✅ 14/14 lolos |
 | Penanda TUI di footer (`otf • safe`, toast, perintah `/otf`) | ✅ terverifikasi live di TUI asli (`opencode --standalone` lewat pty) — teks `otf • safe` muncul di baris status footer prompt |
 | Typecheck (`npm run typecheck`) | ✅ bersih |
 | CI GitHub Actions (`npm ci` + test + typecheck) | ✅ passing — lihat badge CI di README / [daftar run](https://github.com/MinatoAka/otf/actions) |
@@ -149,7 +149,7 @@ for i in $(seq 1 100); do echo "koneksi timeout, coba lagi..."; done
 Test otomatis (tanpa OpenCode):
 
 ```bash
-npm test            # 29 test
+npm test            # 60 test (46 filters + 14 plugin)
 npm run typecheck   # tsc --noEmit
 ```
 
@@ -186,18 +186,52 @@ menjadi **41** (sebelumnya 29), typecheck tetap bersih:
   (default tetap `shell`,`bash`; `read` sengaja tidak pernah
   termasuk karena isinya dipakai untuk menyusun edit).
 
+## Optimasi v0.3.0
+
+- **Compressor `git --stat`**: daftar file pada `git diff/show/log --stat`
+  diringkas (15 file pertama + hitungan sisanya), baris ringkasan
+  "N files changed" dan baris error selalu dipertahankan.
+- **Dedupe baris log tersebar**: baris identik non-berurutan yang muncul
+  ≥5× diringkas jadi `×N` di jalur generik. Baris penutup kurung (`}`,
+  `]`, dst) tidak pernah disentuh karena posisinya bermakna struktural.
+- **Baris raksasa lebih ringkas**: ambang potong turun dari 4000 ke 2000
+  char (kepala 1200 + ekor 300).
+- Demo live terverifikasi dengan config terpasang terbaru: `seq 1 200`
+  → `[otf] hemat 55% (730→330 char, generic-truncate)` dengan pola
+  kepala 45 + ekor 30 baris (config `maxLines: 90`).
+
+## Optimasi v0.4.0 — jangkauan tool diperluas
+
+- **Wildcard nama tool**: pola berawalan `*` cocok sebagai prefix
+  (`builder_*`, `reviewer_*`, `deployer_*`, `memory_*`), di samping nama
+  persis. Config terpasang kini mencakup `shell`, `bash`, `grep`, `glob`,
+  `execute`, `websearch`, `webfetch`, dan wildcard plugin di atas.
+- **Jalur soft untuk tool plugin & `webfetch`**: hanya minify JSON
+  lossless, dedupe, pembersihan ANSI/CR, dan pemotongan baris raksasa —
+  isi tengah **tidak** pernah dipotong head+tail, karena isinya adalah
+  tujuan panggilan tool tersebut.
+- **Blocklist keras**: `read`, `edit`, `write`, `question`, `skill`
+  tidak pernah dikompresi walau masuk daftar `tools` — berlaku di jalur
+  V2 maupun shim V1. Diuji eksplisit (`matchTool` menolak semuanya,
+  termasuk pola `*`).
+
 ## Catatan proses pengujian
 
 - Demo live di atas melewati jalur tool `shell` model (`execute.before`/
   `execute.after`) — jalur yang memang dikompresi OTF. Jalur `session.shell`
   (`!cmd` manual di TUI) tidak melewati hook ini; lihat bagian
   "Batasan yang diketahui" di README.
-- Pengujian turn LLM end-to-end memakai model lokal Ollama sempat dicoba,
-  tetapi perangkat pengujian hanya mampu memproses ±2,2 token/detik
-  (prefill), sehingga satu turn tidak selesai dalam batas waktu yang wajar.
-  Sebagai gantinya, wiring hook diuji dengan mock context V2/V1 yang
-  meniru persis bentuk event server, dan pemuatan plugin diverifikasi di
-  server OpenCode asli.
-- Output kecil (< 25 baris dan < 1.200 char) dan output gagal pada command
-  generik di bawah ambang panjang **tidak** diubah sama sekali — mode aman
-  memang begitu.
+- Pengujian turn LLM end-to-end memakai model lokal sempat dicoba
+  (Ollama, lalu llama.cpp langsung), tetapi perangkat pengujian hanya
+  mampu memproses ±2,2–14 token/detik (prefill), sehingga satu turn
+  OpenCode penuh tidak selesai dalam batas waktu yang wajar. Setup model
+  lokal itu sudah dihapus pada 17 Desember 2026 (tidak layak jadi model
+  utama; `small_model` kembali ke default provider). Sebagai gantinya,
+  wiring hook diuji dengan mock context V2/V1 yang meniru persis bentuk
+  event server, dan pemuatan plugin diverifikasi di server OpenCode asli.
+- Output kecil (default < 25 baris dan < 1.200 char; config terpasang
+  sekarang 15 baris / 800 char) dan output gagal pada command generik di
+  bawah ambang panjang **tidak** diubah sama sekali — mode aman memang begitu.
+  Demo live di halaman ini direkam dengan config default saat itu
+  (kepala 60 + ekor 40); config terpasang kini lebih ketat
+  (`maxLines: 90`, kepala 45 + ekor 30).
