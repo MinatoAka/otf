@@ -1,6 +1,6 @@
 # Hasil Test & Demo OTF
 
-Dokumentasi hasil pengujian OTF (OpenCode Token Filter) **v0.4.0**,
+Dokumentasi hasil pengujian OTF (OpenCode Token Filter) **v0.4.3**,
 diperbarui 17 Desember 2026. Semua angka di halaman ini berasal dari output asli —
 footer `[otf] hemat ...%` yang ditulis plugin itu sendiri, bukan hitungan manual.
 
@@ -214,6 +214,50 @@ menjadi **41** (sebelumnya 29), typecheck tetap bersih:
   tidak pernah dikompresi walau masuk daftar `tools` — berlaku di jalur
   V2 maupun shim V1. Diuji eksplisit (`matchTool` menolak semuanya,
   termasuk pola `*`).
+
+## Optimasi go-utils v1.1.6 (Des 2026)
+
+Pengujian nyata ini dijalankan sambil mengaudit dan mengoptimasi repository
+`github.com/MinatoAka/go-utils` dari versi `dc3fa9d` sampai rilis `v1.1.6`.
+Pekerjaan dilakukan melalui tool `shell` biasa, jadi hasil ringkasan yang tercatat
+di bawah melewati hook OTF dan benar-benar sampai ke konteks LLM setelah
+kompresi.
+
+### Perubahan yang diverifikasi
+
+- **`json/json.go`**: write normal dan pretty berubah menjadi encode streaming
+  langsung ke file temp melalui `json.Encoder` pada helper `writeAtomic`, tanpa
+  menahan seluruh `[]byte` hasil marshal di RAM.
+- **`console/console.go`**: `fmt.Printf("%c")` per-karakter diganti dengan
+  buffer `[utf8.UTFMax]byte` yang dipakai ulang lewat `os.Stdout.Write`, agar
+  rune Unicode tetap ditulis dengan benar tanpa alokasi format per karakter.
+- **`currency/currency.go`**: loop tujuh `strings.ReplaceAll` pada penghapusan
+  whitespace di `parseNumericString` diganti satu `strings.NewReplacer`, menjaga
+  output numerik lama dengan lebih sedikit alokasi.
+- API publik ketiga paket tidak berubah; tidak ada dependensi eksternal baru.
+
+### Hasil live dan verifikasi
+
+| Kegiatan | Sebelum OTF | Sesudah OTF | Hemat | Alasan |
+|---|---:|---:|---:|---|
+| Baseline `go test ./...` awal | belum direkam | ringkasan 388→138 char | 64% | `go-test` |
+| `git show HEAD:json/json.go` | 3227 char | 1705 char | 47% | `generic-truncate` |
+| Sesudah optimasi JSON + console | 530 char | 255 char | 52% | `go-test` |
+| `git diff` lengkap | 9110 char | 2459 char | 73% | `git-diff-context` |
+| Verifikasi semua paket sesudah currency | 301 char | 41 char | 86% | `go-test` |
+| Tes terakhir | 313 char | 38 char | 88% | `go-test` |
+
+Angka ini bukan simulasi: tidak ada proses yang memasang library lokal lewat
+`replace` ke klien; perubahan diuji langsung pada repository `go-utils`, lalu
+dikomit dan dirilis sebagai tag `v1.1.6`.
+
+Verifikasi final lokal:
+
+```
+go test ./... — 6 paket ok
+go vet ./... — bersih
+gofmt -l . — tidak ada output
+```
 
 ## Catatan proses pengujian
 
