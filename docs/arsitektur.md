@@ -87,6 +87,14 @@ Shim V1 di export yang sama memakai mesin yang sama persis
 
 ## Batasan teknis yang disadari
 
+- **Subagent tidak mewarisi hook OTF.** Plugin terdaftar per sesi;
+  sesi anak hasil spawn subagent tidak menjalankan hook
+  `execute.after` OTF, jadi output tool subagent tidak terkompresi dan
+  laporan akhirnya masuk sesi utama tanpa filter. Ini penyebab utama
+  kebocoran token yang dikeluhkan pengguna subagent, dan batasnya ada
+  di core OpenCode (pewarisan hook ke sesi anak), bukan di plugin.
+  Mitigasi dari sisi plugin tidak tersedia; lihat bagian Batasan di
+  [docs/troubleshooting.md](troubleshooting.md).
 - Jalur `session.shell` (perintah manual `!cmd` di TUI, background
   shell) tidak melewati hook `execute.after` tool, jadi tidak
   terkompresi — itu batas arsitektur OpenCode, bukan pilihan OTF.

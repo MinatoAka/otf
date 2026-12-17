@@ -28,6 +28,20 @@ binary eksternal, dan bila kompresi gagal output asli diteruskan
 | `grep`/`glob` (opt-in) | Hasil grep dikelompokkan per file dan hasil glob per direktori, bila kedua tool itu ditambahkan ke opsi `tools`. Tool `read` sengaja tidak pernah dikompresi. |
 | Tool plugin lain (opt-in wildcard) | Nama tool mendukung pola awalan (`builder_*`, `reviewer_*`, `deployer_*`, `memory_*`) dan `webfetch`. Tool-tool ini masuk jalur **soft**: hanya minify JSON lossless, dedupe, dan pembersihan — isi tengah tidak pernah dipotong head+tail. `read`/`edit`/`write`/`question`/`skill` terblokir keras dan tidak pernah dikompresi apa pun isinya daftar `tools`. |
 
+> **Keterbatasan di luar kendali OTF: subagent tidak terfilter.**
+> Hook OTF hanya berjalan di sesi tempat plugin dimuat (sesi utama).
+> Sesi anak yang dibuat subagent (mis. `general`/`explore`/subagent
+> khusus) **tidak mewarisi** hook `execute.after` OTF, jadi output tool
+> di dalam subagent masuk konteks **mentah tanpa kompresi**, dan laporan
+> akhirnya kembali ke sesi utama juga tanpa penyaringan. Inilah penyebab
+> utama kebocoran token saat subagent dipakai intensif — dan ini bukan
+> bug yang bisa diperbaiki dari sisi plugin: pewarisan hook ke sesi anak
+> adalah wewenang core OpenCode. Rekomendasi: untuk pekerjaan yang
+> sensitif token, kerjakan langsung di sesi utama (semua output terfilter
+> OTF), atau terima biaya konteks subagent apa adanya. Detail teknisnya
+> di [docs/troubleshooting.md](docs/troubleshooting.md) dan
+> [docs/arsitektur.md](docs/arsitektur.md).
+
 Mode default **`safe`** mempertahankan konteks kegagalan sejauh mungkin
 hanya baris sukses/progress yang dipadatkan; `"aggressive"` memotong
 output gagal di ambang normal. Keduanya tidak pernah membuang baris

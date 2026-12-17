@@ -28,6 +28,20 @@ dan nama `otf` di sekitar waktu error.
 
 ## Batasan yang diketahui
 
+- **Subagent tidak terfilter (penyebab utama komplain token).** Hook
+  OTF hanya terdaftar di sesi tempat plugin dimuat. Sesi anak yang
+  dibuat subagent tidak mewarisi hook `execute.after`, sehingga:
+  - semua output tool di dalam subagent masuk konteksnya mentah
+    (tanpa kompresi, tanpa dedupe sesi), dan
+  - ringkasan/laporan akhir subagent yang ditulis ke sesi utama juga
+    tidak melewati filter apa pun.
+  Akibatnya pemakaian subagent bisa membocorkan token jauh lebih besar
+  daripada penghematan OTF di sesi utama. Ini batas arsitektur
+  OpenCode (pewarisan hook ke sesi anak adalah wewenang core), bukan
+  bug plugin. Mitigasi yang tersedia dari sisi pengguna: kerjakan
+  langsung di sesi utama untuk tugas yang sensitif token, batasi
+  output yang diminta dari subagent (mis. "balas maksimal 20 baris"),
+  atau terima biayanya secara sadar.
 - Hanya jalur **tool** dari model yang dikompresi (`shell`/`bash`
   secara default; `grep`/`glob` bila di-opt-in). Jalur
   `session.shell` (mis. perintah `!cmd` manual di TUI dan background
