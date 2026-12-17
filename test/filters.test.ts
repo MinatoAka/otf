@@ -480,6 +480,39 @@ describe("regresi audit OTF", () => {
     assert.match(out.output, /src\/sub\/: 25/)
   })
 
+  test("git diff --stat: daftar file panjang diringkas, ringkasan dipertahankan", () => {
+    const files = Array.from({ length: 60 }, (_, i) => ` src/mod/file${i}.ts | ${i + 1} ++++----`)
+    const raw = [...files, " 60 files changed, 300 insertions(+), 120 deletions(-)"].join("\n")
+    const r = compressShellOutput("git diff --stat HEAD", raw, {})
+    assert.equal(r.reason, "git-stat")
+    assert.match(r.output, /git stat: 60 file/)
+    assert.match(r.output, /\+45 file lain disembunyikan/)
+    assert.match(r.output, /60 files changed/)
+    assert.doesNotMatch(r.output, /file59\.ts/)
+    assert.ok(r.afterChars < r.beforeChars)
+  })
+
+  test("git show --stat: terklasifikasi git-stat", () => {
+    const files = Array.from({ length: 40 }, (_, i) => ` src/x/f${i}.go | 2 +-`)
+    const raw = ["commit abcdef1234567890", ...files, " 40 files changed, 10 insertions(+), 5 deletions(-)"].join("\n")
+    const r = compressShellOutput("git show --stat HEAD", raw, {})
+    assert.equal(r.reason, "git-stat")
+    assert.match(r.output, /40 files changed/)
+  })
+
+  test("baris log identik tersebar (≥5×) diringkas jadi ×N, baris kurung utuh", () => {
+    const dup = "2026-01-01 INFO worker heartbeat ok"
+    const lines: string[] = []
+    for (let i = 0; i < 8; i++) {
+      lines.push(`baris unik nomor ${i} dengan konten berbeda`, dup, "}")
+    }
+    lines.push("exit code: 0")
+    const r = compressShellOutput("./server", lines.join("\n"), {})
+    assert.match(r.output, /worker heartbeat ok ×8/)
+    // Baris "}" tidak pernah ikut diringkas sebagai duplikat log-like.
+    assert.equal(r.output.split("\n").filter((l) => l.trim() === "}").length, 8)
+  })
+
   test("OTF-9: fingerprint berpadding+berpemisah, token dihitung per code point", () => {
     assert.match(outputFingerprint("abc"), /^\d+:[0-9a-f]{8}:[0-9a-f]{8}$/)
     // Emoji & CJK Ext-B adalah satu code point (length UTF-16 = 2):

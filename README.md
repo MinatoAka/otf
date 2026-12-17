@@ -20,10 +20,10 @@ binary eksternal, dan bila kompresi gagal output asli diteruskan
 | Kategori | Yang diringkas |
 |---|---|
 | Test (`go test`, `cargo test`, jest/vitest/mocha, `pytest`) | Baris lulus per test/paket → satu baris ringkasan; kegagalan dan detailnya utuh. |
-| Git (`status`, `log`, `diff`) | Status jadi ringkasan per kategori, log dipotong per commit, konteks diff tak berubah disembunyikan per hunk. |
+| Git (`status`, `log`, `diff`, `--stat`) | Status jadi ringkasan per kategori, log dipotong per commit, konteks diff tak berubah disembunyikan per hunk, daftar file `--stat` diringkas dengan hitungan + baris ringkasan. |
 | Build (`cargo/go/npm/make/tsc`) + `go vet` | Baris progress massal dibuang (warning/error utuh); diagnostik vet dikelompokkan per file dan didedupe. |
 | Traceback Python, listing, JSON | Traceback → 3 frame terakhir + exception; listing panjang → grup per direktori; JSON valid → minify lossless. |
-| Generik (output lain yang panjang) | ANSI/CR dibersihkan, duplikat berurutan & warning yang sama persis di-`×N`-kan, baris raksasa dipotong, lalu head+tail dengan penyelamatan baris error di mode mana pun. |
+| Generik (output lain yang panjang) | ANSI/CR dibersihkan, duplikat berurutan, warning yang sama persis, dan baris log identik yang tersebar (≥5×, baris kurung tidak disentuh) di-`×N`-kan, baris raksasa dipotong, lalu head+tail dengan penyelamatan baris error di mode mana pun. |
 | Dedupe sesi | Output yang persis sama pada panggilan berikutnya dalam sesi yang sama diganti penanda sidik pendek (cache dibersihkan saat compaction). |
 | `grep`/`glob` (opt-in) | Hasil grep dikelompokkan per file dan hasil glob per direktori, bila kedua tool itu ditambahkan ke opsi `tools`. Tool `read` sengaja tidak pernah dikompresi. |
 
@@ -44,7 +44,7 @@ otf/
 │   ├── filters.ts             Semua kompresi murni: klasifikasi per-segment, format khusus, generik, grep/glob, JSON, token
 │   ├── rpc.ts                 Kontrak RPC statistik sesi untuk TUI part
 │   └── tui.tsx                Penanda footer, toast, dan perintah /otf
-├── test/                      54 test: filters.test.ts + plugin.test.ts (mock ctx V2/V1)
+├── test/                      57 test: filters.test.ts + plugin.test.ts (mock ctx V2/V1)
 ├── install.sh                 Installer curl | sh
 ├── package.json
 └── README.md                  File ini

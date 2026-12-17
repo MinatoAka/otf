@@ -528,6 +528,27 @@ function compressGitLog(lines: string[], command: string): SpecificResult | null
 // git diff: kurangi baris konteks yang tidak berubah (sisakan 2 di sekitar perubahan)
 // ---------------------------------------------------------------------------
 
+/**
+ * `git diff/show/log --stat`: baris per-file dipertahankan sebagian (15
+ * pertama), sisa file diringkas jadi hitungan, dan baris ringkasan
+ * ("N files changed, ...") selalu dipertahankan. Baris error ikut diselamatkan.
+ */
+function compressGitStat(lines: string[]): SpecificResult | null {
+  const fileLine = /^\s*\S.*\|\s*\d+\s*[+-]*\s*$/
+  const fileLines = lines.filter((l) => fileLine.test(l))
+  if (fileLines.length < 25) return null
+  const summary = lines.filter((l) => /\d+ files? changed/.test(l) || /insertion|deletion/.test(l))
+  const errors = lines.filter((l) => isErrorLine(l))
+  const head = fileLines.slice(0, 15)
+  const omitted = fileLines.length - head.length
+  const out = [`[otf] git stat: ${fileLines.length} file berubah`]
+  out.push(...head)
+  if (omitted > 0) out.push(`… [otf] +${omitted} file lain disembunyikan`)
+  out.push(...summary)
+  out.push(...errors)
+  return { lines: out, reason: "git-stat" }
+}
+
 function compressGitDiff(lines: string[]): SpecificResult | null {
   if (lines.length < 40) return null
   const out: string[] = []
@@ -927,9 +948,45 @@ const NOISE_RE =
 
 function truncateLongLines(lines: string[]): string[] {
   return lines.map((l) => {
-    if (l.length <= 4000) return l
-    return `${l.slice(0, 2000)} …[otf: baris dipotong dari ${l.length} char]… ${l.slice(-500)}`
+    if (l.length <= 2000) return l
+    return `${l.slice(0, 1200)} …[otf: baris dipotong dari ${l.length} char]… ${l.slice(-300)}`
   })
+}
+
+/**
+ * Collapse baris identik yang tersebar (bukan berurutan) bila muncul sangat
+ * sering (≥5×): kemunculan pertama dipertahankan dengan penanda `×n`, sisanya
+ * dibuang. Hanya baris log-like (panjang, bukan baris penutup kurung, bukan
+ * error) yang disentuh — baris seperti `}` atau `]` dari output kode tidak
+ * pernah diringkas di sini, karena posisinya membawa makna struktural.
+ */
+function dedupeRepeatedLines(lines: string[]): { lines: string[]; changed: boolean } {
+  const counts = new Map<string, number>()
+  for (const l of lines) {
+    const t = l.trim()
+    if (t.length < 12 || isErrorLine(l)) continue
+    if (/^[}\])>,.:;-]/.test(t)) continue
+    if (!/[A-Za-z]{4,}/.test(t)) continue
+    counts.set(l, (counts.get(l) ?? 0) + 1)
+  }
+  const repeated = new Set([...counts].filter(([, n]) => n >= 5).map(([l]) => l))
+  if (repeated.size === 0) return { lines, changed: false }
+  const seen = new Set<string>()
+  const out: string[] = []
+  let changed = false
+  for (const l of lines) {
+    if (repeated.has(l)) {
+      if (seen.has(l)) {
+        changed = true
+        continue
+      }
+      seen.add(l)
+      out.push(`${l} ×${counts.get(l)}`)
+    } else {
+      out.push(l)
+    }
+  }
+  return { lines: out, changed }
 }
 
 function genericCompress(
@@ -947,6 +1004,10 @@ function genericCompress(
   const warnDeduped = dedupeWarningLines(lines)
   lines = warnDeduped.lines
   changed = changed || warnDeduped.changed
+
+  const repeatedDeduped = dedupeRepeatedLines(lines)
+  lines = repeatedDeduped.lines
+  changed = changed || repeatedDeduped.changed
 
   if (!failed) {
     const before = lines.length
@@ -1149,8 +1210,10 @@ const GIT_OPTS = String.raw`(?:(?:-C|-c|--git-dir|--work-tree|--namespace)\s+\S+
 function classifySegment(rawSeg: string): string {
   const c = stripQuotedStrings(rawSeg)
   if (new RegExp(String.raw`\bgit\s+${GIT_OPTS}status\b`).test(c)) return "git-status"
+  if (/\s--(?:stat|shortstat)\b/.test(c) && new RegExp(String.raw`\bgit\s+${GIT_OPTS}(?:diff|show|log)\b`).test(c)) return "git-stat"
   if (new RegExp(String.raw`\bgit\s+${GIT_OPTS}log\b`).test(c)) return "git-log"
   if (new RegExp(String.raw`\bgit\s+${GIT_OPTS}diff\b`).test(c)) return "git-diff"
+  if (new RegExp(String.raw`\bgit\s+${GIT_OPTS}show\b`).test(c)) return "git-log"
   if (/\bgo\s+test\b/.test(c)) return "go-test"
   if (/\bcargo\s+test\b/.test(c)) return "cargo-test"
   if (/\bcargo\s+(build|clippy|check)\b/.test(c)) return "cargo-build"
@@ -1289,8 +1352,11 @@ export function compressShellOutput(
     case "git-log":
       specific = compressGitLog(lines, command)
       break
+    case "git-stat":
+      specific = compressGitStat(lines)
+      break
     case "git-diff":
-      if (!/--stat\b|--shortstat\b/.test(command)) specific = compressGitDiff(lines)
+      specific = compressGitDiff(lines)
       break
     case "go-vet":
       specific = compressGoVet(lines)
