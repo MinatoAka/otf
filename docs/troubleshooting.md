@@ -28,9 +28,10 @@ dan nama `otf` di sekitar waktu error.
 
 ## Batasan yang diketahui
 
-- **Subagent tidak terfilter (penyebab utama komplain token).** Hook
-  OTF hanya terdaftar di sesi tempat plugin dimuat. Sesi anak yang
-  dibuat subagent tidak mewarisi hook `execute.after`, sehingga:
+- **OTF hanya berlaku untuk agent utama (penyebab utama komplain token).**
+  Hook OTF hanya terdaftar di sesi agent utama, yaitu sesi tempat
+  plugin dimuat. Sesi anak yang dibuat subagent tidak mewarisi hook
+  `execute.after`, sehingga:
   - semua output tool di dalam subagent masuk konteksnya mentah
     (tanpa kompresi, tanpa dedupe sesi), dan
   - ringkasan/laporan akhir subagent yang ditulis ke sesi utama juga

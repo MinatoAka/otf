@@ -28,8 +28,9 @@ binary eksternal, dan bila kompresi gagal output asli diteruskan
 | `grep`/`glob` (opt-in) | Hasil grep dikelompokkan per file dan hasil glob per direktori, bila kedua tool itu ditambahkan ke opsi `tools`. Tool `read` sengaja tidak pernah dikompresi. |
 | Tool plugin lain (opt-in wildcard) | Nama tool mendukung pola awalan (`builder_*`, `reviewer_*`, `deployer_*`, `memory_*`) dan `webfetch`. Tool-tool ini masuk jalur **soft**: hanya minify JSON lossless, dedupe, dan pembersihan — isi tengah tidak pernah dipotong head+tail. `read`/`edit`/`write`/`question`/`skill` terblokir keras dan tidak pernah dikompresi apa pun isinya daftar `tools`. |
 
-> **Keterbatasan di luar kendali OTF: subagent tidak terfilter.**
-> Hook OTF hanya berjalan di sesi tempat plugin dimuat (sesi utama).
+> **Keterbatasan di luar kendali OTF: OTF hanya berlaku untuk agent utama.**
+> Hook OTF hanya berjalan di sesi tempat plugin dimuat (sesi utama /
+> agent utama).
 > Sesi anak yang dibuat subagent (mis. `general`/`explore`/subagent
 > khusus) **tidak mewarisi** hook `execute.after` OTF, jadi output tool
 > di dalam subagent masuk konteks **mentah tanpa kompresi**, dan laporan
