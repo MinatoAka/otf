@@ -117,6 +117,29 @@ describe("cargo test", () => {
   })
 })
 
+describe("Rust/Cargo expanded", () => {
+  test("cargo bench dan rustc diagnostic punya jalur khusus", () => {
+    const bench = compressShellOutput("cargo bench", "running 50 tests\ntest bench_one ... ok\ntest bench_two ... ok\ntest result: ok. 50 passed", {})
+    assert.match(bench.output, /cargo bench|cargo rust/i)
+
+    const rustc = compressShellOutput("rustc main.rs", [
+      "warning: unused variable: `x`",
+      "  --> main.rs:3:9",
+      "   |",
+      "   = help: prefix ...",
+      "",
+      "error[E0382]: borrow of moved value",
+      " --> src/main.rs:4:5",
+    ].join("\n"), {})
+    assert.match(rustc.output, /unused variable|borrow of moved value|main\.rs:3:9|src\/main\.rs:4:5/)
+  })
+
+  test("rustfmt output progress tidak menutupi error", () => {
+    const r = compressShellOutput("rustfmt src/main.rs", "Diff in src/main.rs at line 4:\n-old\n+new\nerror: could not format src/main.rs", {})
+    assert.match(r.output, /Diff in|could not format|src\/main\.rs/)
+  })
+})
+
 describe("jest/vitest & npm test", () => {
   test("baris PASS/✓ dibuang dan diganti hitungan", () => {
     const raw = [

@@ -387,6 +387,62 @@ function compressCargoTest(lines: string[]): SpecificResult | null {
   return { lines: [header, ...results, ...rest], reason: "cargo-test" }
 }
 
+function compressCargoBench(lines: string[]): SpecificResult | null {
+  let okCount = 0
+  let droppedRunning = 0
+  const kept: string[] = []
+  for (const line of lines) {
+    const t = line.trim()
+    if (/^test\s+.*\.{3}\s+ok$/.test(t)) {
+      okCount++
+      continue
+    }
+    if (/^running\s+\d+\s+tests?$/.test(t)) {
+      droppedRunning++
+      continue
+    }
+    if (t.length === 0) continue
+    kept.push(line)
+  }
+  if (okCount + droppedRunning === 0) return null
+  const header = `✓ cargo bench — ${okCount} benchmark ok`
+  const results = kept.filter((l) => /test result:/.test(l) || /^bench\s+/i.test(l.trim()))
+  const rest = kept.filter((l) => !results.includes(l))
+  return { lines: [header, ...results, ...rest], reason: "cargo-bench" }
+}
+
+function compressRustDiagnostics(lines: string[]): SpecificResult | null {
+  let diagnosticCount = 0
+  let warningCount = 0
+  let errorCount = 0
+  const kept: string[] = []
+  for (const line of lines) {
+    const t = line.trim()
+    if (/^(?:error(?:\[[A-Z0-9]+\])?|warning):\s*/.test(t)) {
+      diagnosticCount++
+      if (/^error/.test(t)) errorCount++
+      if (/^warning/.test(t)) warningCount++
+      kept.push(line)
+      continue
+    }
+    if (/^\s*(?:--> |-->|= (?:note|help)|\||[0-9]+\s*\|)/.test(line)) {
+      kept.push(line)
+      continue
+    }
+    if (/^Diff in |^[-+]\s|^error:\s+could not format/.test(t)) {
+      kept.push(line)
+      continue
+    }
+  }
+  if (diagnosticCount === 0 && kept.length === 0) return null
+  const summary = [
+    errorCount > 0 ? `${errorCount} error` : null,
+    warningCount > 0 ? `${warningCount} warning` : null,
+  ].filter(Boolean).join(", ")
+  const header = summary ? `${errorCount > 0 ? "✗" : "✓"} rust diagnostic — ${summary}` : null
+  return { lines: header ? [header, ...kept] : kept, reason: "rust-diagnostic" }
+}
+
 // ---------------------------------------------------------------------------
 // runner JS/TS: jest, vitest, mocha, node:test (TAP)
 // ---------------------------------------------------------------------------
@@ -1262,7 +1318,9 @@ function classifySegment(rawSeg: string): string {
   if (new RegExp(String.raw`\bgit\s+${GIT_OPTS}show\b`).test(c)) return "git-log"
   if (/\bgo\s+test\b/.test(c)) return "go-test"
   if (/\bcargo\s+test\b/.test(c)) return "cargo-test"
+  if (/\bcargo\s+bench\b/.test(c)) return "cargo-bench"
   if (/\bcargo\s+(build|clippy|check)\b/.test(c)) return "cargo-build"
+  if (/\brustfmt\b/.test(c) || /\brustc\b/.test(c)) return "rust-diagnostic"
   // Alt `-m pytest` dihapus: `\bpytest\b` sudah cocok di kata pytest-nya (OTF-8 cabang mati).
   if (/\bpytest\b/.test(c)) return "pytest"
   if (/\bgo\s+vet\b/.test(c)) return "go-vet"
@@ -1380,6 +1438,12 @@ export function compressShellOutput(
       break
     case "cargo-test":
       specific = compressCargoTest(lines)
+      break
+    case "cargo-bench":
+      specific = compressCargoBench(lines)
+      break
+    case "rust-diagnostic":
+      specific = compressRustDiagnostics(lines)
       break
     case "cargo-build":
     case "build":

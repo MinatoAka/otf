@@ -19,7 +19,8 @@ binary eksternal, dan bila kompresi gagal output asli diteruskan
 
 | Kategori | Yang diringkas |
 |---|---|
-| Test (`go test`, `cargo test`, jest/vitest/mocha, `pytest`) | Baris lulus per test/paket → satu baris ringkasan; kegagalan dan detailnya utuh. |
+| Test (`go test`, `cargo test/bench`, jest/vitest/mocha, `pytest`) | Baris lulus per test/paket/benchmark → satu baris ringkasan; kegagalan dan detailnya utuh. |
+| Rust (`rustc`, `rustfmt`, diagnostik Cargo) | Diagnostic `error`/`warning`, lokasi file:baris, source snippet, help/note, dan diff rustfmt dipertahankan; progres compiler massal diringkas. |
 | Git (`status`, `log`, `diff`, `--stat`) | Status jadi ringkasan per kategori, log dipotong per commit, konteks diff tak berubah disembunyikan per hunk, daftar file `--stat` diringkas dengan hitungan + baris ringkasan. |
 | Build (`cargo/go/npm/make/tsc`) + `go vet` | Baris progress massal dibuang (warning/error utuh); diagnostik vet dikelompokkan per file dan didedupe. |
 | Traceback Python, listing, JSON | Traceback → 3 frame terakhir + exception; listing panjang → grup per direktori; JSON valid → minify lossless. |

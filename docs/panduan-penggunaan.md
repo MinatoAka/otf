@@ -54,6 +54,8 @@ Diatur lewat opsi `mode` (default `"safe"`; nilai lain selain
   |---|---|
   | `go test` | Hasil per paket/test yang lulus → satu baris ringkasan (`✓ go test lulus — 12 paket ok, 84 test pass, total 3.21s`). Kegagalan dan detailnya utuh. |
   | `cargo test` | Baris `test ... ok` → hitungan; bagian `failures:` dan `test result:` dipertahankan. |
+| `cargo bench` | Baris benchmark lulus → hitungan ringkas; hasil `test result:` dipertahankan. |
+| `rustc` / `rustfmt` | Diagnostic `error`/`warning`, lokasi file:baris, source snippet, help/note, dan diff rustfmt dipertahankan. |
   | `npm test` / jest / vitest / mocha / `bun test` | Baris `✓`/`PASS` per test → hitungan; ringkasan `Test Suites:`/`Tests:` dipertahankan. |
   | `pytest` | Progress titik-titik dan baris `PASSED` → hitungan; bagian `FAILED`/`ERROR` utuh. |
   | `git status` | Format panjang → ringkasan per kategori (staged/unstaged/untracked) per branch; semua baris hint `(use ...)` dibuang. |
