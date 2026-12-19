@@ -8,6 +8,12 @@
 ![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Termux-lightgrey)
 [![Support via Saweria](https://img.shields.io/badge/Support-Saweria-orange)](https://saweria.co/AKaAturDompet)
 
+> **English summary:** OTF (OpenCode Token Filter) compresses verbose tool
+> output (shell, tests, git, builds, CI, grep/glob, and soft-path plugin/web
+> tools) before it enters the LLM context — structure-aware per format,
+> errors preserved, commands never rewritten, fail-open. Full documentation
+> below is in Bahasa Indonesia.
+
 Plugin server OpenCode (V2, dengan shim V1) yang memangkas output tool
 `shell` sebelum masuk ke konteks LLM — tepat di hook `tool.execute.after`,
 setelah eksekusi, tanpa men-rewrite command apa pun. Setiap format
