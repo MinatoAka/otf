@@ -117,6 +117,34 @@ describe("cargo test", () => {
   })
 })
 
+describe("GitHub Actions CI", () => {
+  test("progress baris dibuang, annotation dan hasil dipertahankan", () => {
+    const raw = [
+      "Downloading packages...",
+      "Installing dependencies...",
+      "Fetching cache...",
+      "::error file=app.js,line=1::Something went wrong",
+      "::warning file=app.js,line=2::Deprecated API",
+      "Tests: 40 passed",
+      "All done"
+    ].join("\n")
+    const r = compressShellOutput("npm ci && npm test github-actions", raw, {})
+    assert.match(r.output, /progress CI disembunyikan/)
+    assert.match(r.output, /::error/)
+    assert.match(r.output, /Something went wrong/)
+    assert.match(r.output, /Deprecated API/)
+    assert.match(r.output, /Tests: 40 passed/)
+    assert.doesNotMatch(r.output, /Downloading packages/)
+  })
+
+  test("output kecil tanpa progress tetap passthrough", () => {
+    const raw = ["::error file=app.js::Fail", "done"].join("\n")
+    const r = compressShellOutput("npm test github-actions", raw, {})
+    assert.equal(r.changed, false)
+    assert.match(r.output, /::error file=app.js::Fail/)
+  })
+})
+
 describe("Rust/Cargo expanded", () => {
   test("cargo bench dan rustc diagnostic punya jalur khusus", () => {
     const bench = compressShellOutput("cargo bench", "running 50 tests\ntest bench_one ... ok\ntest bench_two ... ok\ntest result: ok. 50 passed", {})

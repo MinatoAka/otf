@@ -444,6 +444,36 @@ function compressRustDiagnostics(lines: string[]): SpecificResult | null {
 }
 
 // ---------------------------------------------------------------------------
+// GitHub Actions CI/CD output
+// ---------------------------------------------------------------------------
+
+const CI_PROGRESS_RE = /^\s*(Downloading|Installing|Fetching|Resolving|Linking|Extracting|Building|Compiling|Testing|Running|Analyzing|Packaging)\s+/i
+
+function compressGitHubActions(lines: string[]): SpecificResult | null {
+  let progressCount = 0
+  const kept: string[] = []
+  for (const line of lines) {
+    const t = line.trim()
+    // Annotations CI tetap dipertahankan (::error, ::warning, ::fatal, ::debug, ::info).
+    if (/^::(?:error|warning|fatal|debug|info)::/.test(t)) {
+      kept.push(line)
+      continue
+    }
+    // Baris progress CI dibuang, error dan baris bermakna lainnya dipertahankan.
+    if (CI_PROGRESS_RE.test(t)) {
+      progressCount++
+      continue
+    }
+    if (t.length === 0) continue
+    kept.push(line)
+  }
+  // Header ringkasan: sebut berapa baris progress yang disembunyikan.
+  if (progressCount === 0) return null
+  const header = `[otf] ${progressCount} baris progress CI disembunyikan`
+  return { lines: [header, ...kept], reason: "github-actions" }
+}
+
+// ---------------------------------------------------------------------------
 // runner JS/TS: jest, vitest, mocha, node:test (TAP)
 // ---------------------------------------------------------------------------
 
@@ -1309,7 +1339,7 @@ function stripQuotedStrings(command: string): string {
 // status` karena `/repo` bukan token ber-awalan `-` (OTF-8).
 const GIT_OPTS = String.raw`(?:(?:-C|-c|--git-dir|--work-tree|--namespace)\s+\S+\s+|-\S+\s+)*`
 
-function classifySegment(rawSeg: string): string {
+export function classifySegment(rawSeg: string): string {
   const c = stripQuotedStrings(rawSeg)
   if (new RegExp(String.raw`\bgit\s+${GIT_OPTS}status\b`).test(c)) return "git-status"
   if (/\s--(?:stat|shortstat)\b/.test(c) && new RegExp(String.raw`\bgit\s+${GIT_OPTS}(?:diff|show|log)\b`).test(c)) return "git-stat"
@@ -1322,6 +1352,7 @@ function classifySegment(rawSeg: string): string {
   if (/\bcargo\s+(build|clippy|check)\b/.test(c)) return "cargo-build"
   if (/\brustfmt\b/.test(c) || /\brustc\b/.test(c)) return "rust-diagnostic"
   // Alt `-m pytest` dihapus: `\bpytest\b` sudah cocok di kata pytest-nya (OTF-8 cabang mati).
+  if (/\bgithub-actions\b/.test(c)) return "github-actions"
   if (/\bpytest\b/.test(c)) return "pytest"
   if (/\bgo\s+vet\b/.test(c)) return "go-vet"
   if (/\bpython3?\b/.test(c)) return "python-traceback"
@@ -1449,6 +1480,9 @@ export function compressShellOutput(
     case "build":
       // Mode safe pada kegagalan build tetap boleh: hanya baris progress yang dibuang.
       specific = compressBuild(lines)
+      break
+    case "github-actions":
+      specific = compressGitHubActions(lines)
       break
     case "node-test":
       specific = compressNodeTest(lines)
