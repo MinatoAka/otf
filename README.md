@@ -23,6 +23,7 @@ binary eksternal, dan bila kompresi gagal output asli diteruskan
 | Rust (`rustc`, `rustfmt`, diagnostik Cargo) | Diagnostic `error`/`warning`, lokasi file:baris, source snippet, help/note, dan diff rustfmt dipertahankan; progres compiler massal diringkas. |
 | Git (`status`, `log`, `diff`, `--stat`) | Status jadi ringkasan per kategori, log dipotong per commit, konteks diff tak berubah disembunyikan per hunk, daftar file `--stat` diringkas dengan hitungan + baris ringkasan. |
 | Build (`cargo/go/npm/make/tsc`) + `go vet` | Baris progress massal dibuang (warning/error utuh); diagnostik vet dikelompokkan per file dan didedupe. |
+| GitHub Actions (command mengandung `github-actions`) | Baris progres CI massal (Downloading/Installing/Fetching/…) dibuang; annotation `::error`/`::warning`/`::fatal` dan baris hasil dipertahankan utuh. |
 | Traceback Python, listing, JSON | Traceback → 3 frame terakhir + exception; listing panjang → grup per direktori; JSON valid → minify lossless. |
 | Generik (output lain yang panjang) | ANSI/CR dibersihkan, duplikat berurutan, warning yang sama persis, dan baris log identik yang tersebar (≥5×, baris kurung tidak disentuh) di-`×N`-kan, baris raksasa dipotong, lalu head+tail dengan penyelamatan baris error di mode mana pun. |
 | Dedupe sesi | Output yang persis sama pada panggilan berikutnya dalam sesi yang sama diganti penanda sidik pendek (cache dibersihkan saat compaction). |

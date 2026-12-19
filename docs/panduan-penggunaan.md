@@ -22,6 +22,16 @@ Plugin ini tidak mengubah prompt, input tool, atau command yang
 dijalankan. Kompresi hanya terjadi *setelah* eksekusi, pada teks hasil
 tool yang dibaca model.
 
+### Command yang mengandung `github-actions`
+
+Bila command yang dijalankan mengandung kata `github-actions`,
+outputnya diperlakukan sebagai output CI: baris progres massal
+(Dowloading, Installing, Fetching, Resolving, Linking, Extracting,
+Building, Compiling, Testing, Running, Analyzing, Packaging)
+dibuang dan diganti header `[otf] N baris progres CI disembunyikan`,
+sementara annotation CI (`::error`, `::warning`, `::fatal`,
+`::debug`, `::info`) dan baris hasil lain dipertahankan utuh.
+
 ## Penanda di TUI
 
 - **Footer prompt & layar awal:** `otf • safe` selama plugin aktif
