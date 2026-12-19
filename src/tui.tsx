@@ -37,31 +37,55 @@ export default Plugin.define({
     // location proyek dikirim eksplisit per panggilan — generated client
     // menserialisasinya sebagai ?location[directory]=... yang diterima
     // server. Kegagalan dicatat untuk toast /otf, bukan ditelan senyap.
-    const loc = (() => {
+    // Bentuk location dari host tidak stabil antar versi core (objek
+    // LocationRef di 2.6.4, bisa string direktori di versi lain) —
+    // server menolak bentuk string (400 di query location). Normalisasi
+    // selalu ke {directory} agar generated client menserialisasinya
+    // sebagai ?location[directory]=... yang diterima server.
+    const normalizeLoc = (v: unknown): { directory: string } | undefined => {
+      if (typeof v === "string" && v.trim()) return { directory: v }
+      if (v && typeof v === "object") {
+        const d = (v as { directory?: unknown }).directory
+        if (typeof d === "string" && d.trim()) return { directory: d }
+      }
+      return undefined
+    }
+    const loc = ((): { directory: string } | undefined => {
       try {
-        return context.location ?? context.data.location.default()
+        return normalizeLoc(context.location) ?? normalizeLoc(context.data.location.default())
       } catch {
-        return context.location
+        return normalizeLoc(context.location)
       }
     })()
     let connected = false
     let lastError = ""
     const refresh = async (): Promise<void> => {
       const attempts: Array<() => Promise<unknown>> = [
-        () => client.stats({}, { location: loc }),
+        () => client.stats({}, { location: loc } as never),
         () => client.stats({}),
       ]
-      for (const attempt of attempts) {
-        try {
-          // Output RPC berbasis JSON Schema bertipe `unknown` di TS; bentuknya
-          // sudah dijamin skema OtfRpc, jadi dipersempit ke OtfStats.
-          setStats((await attempt()) as OtfStats)
-          connected = true
-          lastError = ""
-          return
-        } catch (err) {
-          lastError = err instanceof Error ? err.message : String(err)
+      // Core baru tidak lagi menunggu registrasi plugin sebelum menjawab
+      // RPC: panggilan pertama bisa balapan dengan registrasi handler.
+      // Ulangi beberapa kali dengan jeda singkat sebelum menyerah.
+      for (let round = 0; round < 3; round++) {
+        for (let i = 0; i < attempts.length; i++) {
+          try {
+            // Output RPC berbasis JSON Schema bertipe `unknown` di TS; bentuknya
+            // sudah dijamin skema OtfRpc, jadi dipersempit ke OtfStats.
+            const data = (await attempts[i]()) as OtfStats
+            // Fallback tanpa location membaca bucket default yang kosong —
+            // jangan sampai itu menimpa angka hidup dari payload event.
+            if (!(i > 0 && data.compressed === 0 && stats().compressed > 0)) {
+              setStats(data)
+            }
+            connected = true
+            lastError = ""
+            return
+          } catch (err) {
+            lastError = err instanceof Error ? err.message : String(err)
+          }
         }
+        if (round < 2) await new Promise((r) => setTimeout(r, 700))
       }
       connected = false
     }
