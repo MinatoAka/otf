@@ -43,6 +43,12 @@ TUI (`./tui`), dan RPC (`./rpc`) — semuanya dari package
    cache ini, karena output lama mungkin sudah tidak ada di konteks.
 5. Metadata `otf` disisipkan ke result (asli tool tidak disentuh), dan
    statistik sesi diteruskan ke TUI part lewat RPC (`updated`).
+   Statistik RPC ter-scope per location: TUI part wajib mengirim
+   `location` proyek secara eksplisit (query `location[directory]=`),
+   karena panggilan tanpa location membaca bucket default yang kosong
+   dan location yang terikat dari klien host terbukti malformed
+   (HTTP 400 `Expected object at ["location"]` pada
+   `POST /api/rpc/otf/stats` di log server).
 6. Semua kegagalan di jalur ini ditelan (fail-open): output asli
    diteruskan apa adanya, hook tidak pernah menggagalkan tool call.
 

@@ -5,6 +5,9 @@ import plugin from "../src/index.ts"
 // Simulasi context plugin V2 secukupnya: setup hanya memakai ctx.tool.hook.
 async function loadPlugin(options: Record<string, unknown> = {}) {
   const hooks: Record<string, (event: any) => Promise<void> | void> = {}
+  const rpcCapture: { handlers?: Record<string, (input: any) => Promise<any>>; emitted: Array<[string, unknown]> } = {
+    emitted: [],
+  }
   const ctx: any = {
     app: { version: "test" },
     options,
@@ -20,8 +23,22 @@ async function loadPlugin(options: Record<string, unknown> = {}) {
         return { dispose: async () => {} }
       },
     },
+    rpc: {
+      register: async (_definition: unknown, handlers: Record<string, (input: any) => Promise<any>>) => {
+        rpcCapture.handlers = handlers
+        return {
+          events: {
+            emit: async (name: string, data: unknown) => {
+              rpcCapture.emitted.push([name, data])
+            },
+          },
+        }
+      },
+    },
   }
   await (plugin as any).setup(ctx)
+  // Non-enumerable agar tidak mengganggu test yang memeriksa Object.keys(hooks).
+  Object.defineProperty(hooks, "__rpc", { value: rpcCapture })
   return hooks
 }
 
@@ -48,6 +65,34 @@ describe("wiring plugin V2 (mock ctx)", () => {
     assert.equal(event.result.metadata.exit, 0)
     assert.ok(event.result.metadata.otf.savedPercent > 50)
     assert.ok(event.result.output.length < raw.length)
+  })
+
+  test("RPC stats mencerminkan kompresi dan emit updated", async () => {
+    const hooks = await loadPlugin()
+    const rpc = (hooks as any).__rpc as {
+      handlers?: Record<string, (input: any) => Promise<any>>
+      emitted: Array<[string, unknown]>
+    }
+    assert.equal(typeof rpc.handlers?.stats, "function")
+    const before = await rpc.handlers!.stats({})
+    assert.equal(before.compressed, 0)
+
+    const raw = Array.from({ length: 300 }, (_, i) => String(i + 1)).join("\n")
+    await hooks["execute.before"]({ tool: "shell", id: "rpc1", input: { command: "seq 1 300" } })
+    const event: any = {
+      tool: "shell",
+      id: "rpc1",
+      input: { command: "seq 1 300" },
+      status: "completed",
+      result: { output: raw },
+    }
+    await hooks["execute.after"](event)
+
+    const after = await rpc.handlers!.stats({})
+    assert.equal(after.compressed, 1)
+    assert.ok(after.beforeChars >= raw.length)
+    assert.ok(after.savedPercent > 0)
+    assert.ok(rpc.emitted.some(([name]) => name === "updated"))
   })
 
   test("bentuk content string juga diproses", async () => {

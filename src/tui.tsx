@@ -26,22 +26,60 @@ export default Plugin.define({
     const label = () => {
       const s = stats()
       if (!s.enabled) return "otf • off"
-      return `otf • ${s.mode}`
+      return s.compressed > 0 ? `otf • ${s.mode} (${s.compressed})` : `otf • ${s.mode}`
     }
 
     const client = context.client.rpc(OtfRpc)
-    const refresh = async () => {
+    // Statistik RPC ter-scope per location di server: tanpa location, server
+    // menjawab bucket default yang selalu kosong. Location yang terikat dari
+    // klien host terbukti malformed di jalur ini (log server: HTTP 400
+    // `Expected object at ["location"]` pada POST /api/rpc/otf/stats), jadi
+    // location proyek dikirim eksplisit per panggilan — generated client
+    // menserialisasinya sebagai ?location[directory]=... yang diterima
+    // server. Kegagalan dicatat untuk toast /otf, bukan ditelan senyap.
+    const loc = (() => {
       try {
-        // Output RPC berbasis JSON Schema bertipe `unknown` di TS; bentuknya
-        // sudah dijamin skema OtfRpc, jadi dipersempit ke OtfStats.
-        setStats((await client.stats({})) as OtfStats)
+        return context.location ?? context.data.location.default()
       } catch {
-        // Server belum siap / RPC belum terdaftar: label lokal tetap ditampilkan.
+        return context.location
       }
+    })()
+    let connected = false
+    let lastError = ""
+    const refresh = async (): Promise<void> => {
+      const attempts: Array<() => Promise<unknown>> = [
+        () => client.stats({}, { location: loc }),
+        () => client.stats({}),
+      ]
+      for (const attempt of attempts) {
+        try {
+          // Output RPC berbasis JSON Schema bertipe `unknown` di TS; bentuknya
+          // sudah dijamin skema OtfRpc, jadi dipersempit ke OtfStats.
+          setStats((await attempt()) as OtfStats)
+          connected = true
+          lastError = ""
+          return
+        } catch (err) {
+          lastError = err instanceof Error ? err.message : String(err)
+        }
+      }
+      connected = false
     }
     void refresh()
 
-    const unsubscribe = client.events.on("updated", () => {
+    const unsubscribe = client.events.on("updated", (event) => {
+      // Payload event membawa angka terbaru — pakai langsung sebagai sinyal
+      // hidup, lalu refresh untuk field lengkapnya (beforeChars/lastReason).
+      const data = event.data
+      if (Number.isFinite(data.compressed) && Number.isFinite(data.savedPercent)) {
+        setStats((s) => ({
+          ...s,
+          compressed: data.compressed as number,
+          savedPercent: data.savedPercent as number,
+        }))
+        connected = true
+        lastError = ""
+      }
       void refresh()
     })
 
@@ -74,11 +112,13 @@ export default Plugin.define({
             await refresh()
             const s = stats()
             context.ui.toast.show({
-              message: s.enabled
-                ? s.compressed > 0
-                  ? `OTF: ${s.compressed} output dikompresi, hemat ${s.savedPercent}% (${s.beforeChars}→${s.afterChars} char, terakhir: ${s.lastReason || "-"})`
-                  : "OTF aktif — belum ada output yang dikompresi sesi ini"
-                : "OTF nonaktif (enabled=false)",
+              message: !s.enabled
+                ? "OTF nonaktif (enabled=false)"
+                : !connected
+                  ? `OTF aktif (mode ${s.mode}) — RPC statistik tidak terhubung${lastError ? `: ${lastError}` : ""}. Kompresi tetap berjalan; hemat per output ada di footer [otf].`
+                  : s.compressed > 0
+                    ? `OTF: ${s.compressed} output dikompresi, hemat ${s.savedPercent}% (${s.beforeChars}→${s.afterChars} char, terakhir: ${s.lastReason || "-"})`
+                    : "OTF aktif — belum ada output yang dikompresi sesi ini",
               variant: "info",
             })
           },
