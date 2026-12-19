@@ -199,10 +199,12 @@ export function matchTool(tool: string, patterns: string[]): boolean {
 export function isSoftTool(tool: string): boolean {
   return (
     tool === "webfetch" ||
+    tool === "websearch" ||
     tool.startsWith("builder_") ||
     tool.startsWith("reviewer_") ||
     tool.startsWith("deployer_") ||
-    tool.startsWith("memory_")
+    tool.startsWith("memory_") ||
+    tool.startsWith("writer_")
   )
 }
 

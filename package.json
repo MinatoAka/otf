@@ -1,6 +1,6 @@
 {
   "name": "opencode-token-filter",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "description": "OTF (OpenCode Token Filter): plugin OpenCode untuk kompres output shell sebelum masuk konteks LLM. Native TypeScript, mode aman \u2014 baris error tidak pernah dibuang.",
   "type": "module",
   "license": "MIT",
@@ -20,7 +20,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@opencode/plugin": "2.6.0"
+    "@opencode/plugin": "2.6.4"
   },
   "peerDependencies": {
     "@opentui/core": ">=0.8.0",

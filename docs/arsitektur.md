@@ -48,7 +48,13 @@ TUI (`./tui`), dan RPC (`./rpc`) — semuanya dari package
    karena panggilan tanpa location membaca bucket default yang kosong
    dan location yang terikat dari klien host terbukti malformed
    (HTTP 400 `Expected object at ["location"]` pada
-   `POST /api/rpc/otf/stats` di log server).
+   `POST /api/rpc/otf/stats` di log server). Sesudah OTF, core v2.6.4+
+   memotong output tool yang masih panjang dari tengah (head+tail,
+   penanda + file tersimpan) sesuai `tool_output` — jaring pengaman
+   terakhir, bukan pengganti kompresi sadar-struktur OTF. Jalur soft
+   (`webfetch`, `websearch`, tool plugin) tetap tidak dipotong OTF;
+   potongan tengah untuk mereka kini datang dari core bila melewati
+   batas tersebut.
 6. Semua kegagalan di jalur ini ditelan (fail-open): output asli
    diteruskan apa adanya, hook tidak pernah menggagalkan tool call.
 

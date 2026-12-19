@@ -7,6 +7,7 @@ import {
   estimateTokens,
   extractCommand,
   isErrorLine,
+  isSoftTool,
   matchTool,
   outputFingerprint,
   resolveOptions,
@@ -592,6 +593,15 @@ describe("regresi audit OTF", () => {
     const r = compressShellOutput("memory_catalog", raw, softOptions({}), "completed")
     assert.match(r.output, /nomor 200/)
     assert.doesNotMatch(r.output, /baris dihilangkan/)
+  })
+
+  test("isSoftTool mencakup websearch dan writer_*", () => {
+    assert.equal(isSoftTool("websearch"), true)
+    assert.equal(isSoftTool("webfetch"), true)
+    assert.equal(isSoftTool("writer_brief"), true)
+    assert.equal(isSoftTool("writer_fact_check"), true)
+    assert.equal(isSoftTool("shell"), false)
+    assert.equal(isSoftTool("read"), false)
   })
 
   test("OTF-9: fingerprint berpadding+berpemisah, token dihitung per code point", () => {

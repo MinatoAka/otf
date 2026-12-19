@@ -27,7 +27,7 @@ binary eksternal, dan bila kompresi gagal output asli diteruskan
 | Generik (output lain yang panjang) | ANSI/CR dibersihkan, duplikat berurutan, warning yang sama persis, dan baris log identik yang tersebar (≥5×, baris kurung tidak disentuh) di-`×N`-kan, baris raksasa dipotong, lalu head+tail dengan penyelamatan baris error di mode mana pun. |
 | Dedupe sesi | Output yang persis sama pada panggilan berikutnya dalam sesi yang sama diganti penanda sidik pendek (cache dibersihkan saat compaction). |
 | `grep`/`glob` (opt-in) | Hasil grep dikelompokkan per file dan hasil glob per direktori, bila kedua tool itu ditambahkan ke opsi `tools`. Tool `read` sengaja tidak pernah dikompresi. |
-| Tool plugin lain (opt-in wildcard) | Nama tool mendukung pola awalan (`builder_*`, `reviewer_*`, `deployer_*`, `memory_*`) dan `webfetch`. Tool-tool ini masuk jalur **soft**: hanya minify JSON lossless, dedupe, dan pembersihan — isi tengah tidak pernah dipotong head+tail. `read`/`edit`/`write`/`question`/`skill` terblokir keras dan tidak pernah dikompresi apa pun isinya daftar `tools`. |
+| Tool plugin lain (opt-in wildcard) | Nama tool mendukung pola awalan (`builder_*`, `reviewer_*`, `deployer_*`, `memory_*`, `writer_*`) dan `webfetch`/`websearch`. Tool-tool ini masuk jalur **soft**: hanya minify JSON lossless, dedupe, dan pembersihan — isi tengah tidak dipotong head+tail oleh OTF (output yang masih melewati batas `tool_output` tetap dipotong core dari tengah sejak v2.6.4, dengan penanda + file tersimpan). `read`/`edit`/`write`/`question`/`skill` terblokir keras dan tidak pernah dikompresi apa pun isinya daftar `tools`. |
 
 > **Keterbatasan di luar kendali OTF: OTF hanya berlaku untuk agent utama.**
 > Hook OTF hanya berjalan di sesi tempat plugin dimuat (sesi utama /
