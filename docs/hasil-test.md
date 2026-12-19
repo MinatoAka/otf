@@ -1,6 +1,6 @@
 # Hasil Test & Demo OTF
 
-Dokumentasi hasil pengujian OTF (OpenCode Token Filter) **v0.5.6**,
+Dokumentasi hasil pengujian OTF (OpenCode Token Filter) **v0.6.0**,
 diperbarui 19 Desember 2026. Semua angka di halaman ini berasal dari output asli —
 footer `[otf] hemat ...%` yang ditulis plugin itu sendiri, bukan hitungan manual.
 

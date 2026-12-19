@@ -51,7 +51,9 @@ TUI (`./tui`), dan RPC (`./rpc`) — semuanya dari package
    `POST /api/rpc/otf/stats` di log server). Bentuk location dari host
 dinormalisasi ke `{directory}` di TUI karena antar versi core ia
 berubah bentuk (objek ↔ string) dan server hanya menerima bentuk
-objek. Sesudah OTF, core v2.6.4+
+objek. Statistik server dipersistensikan ke storage plugin dan
+   ditulis balik tiap kompresi (kumulatif lintas restart); TUI
+   me-retry terjadwal sampai RPC tersambung. Sesudah OTF, core v2.6.4+
    memotong output tool yang masih panjang dari tengah (head+tail,
    penanda + file tersimpan) sesuai `tool_output` — jaring pengaman
    terakhir, bukan pengganti kompresi sadar-struktur OTF. Jalur soft

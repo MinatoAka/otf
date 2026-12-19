@@ -85,6 +85,31 @@ export default {
         savedPercent: 0,
         lastReason: "",
       }
+      // Statistik kumulatif lintas restart: dimuat dari storage plugin
+      // sebelum handler RPC terdaftar dan ditulis balik setiap kompresi,
+      // supaya detail TUI tidak hilang hanya karena server restart.
+      try {
+        const saved = (await (ctx as any).storage?.get?.("stats")) as Record<string, unknown> | undefined
+        if (saved && typeof saved === "object") {
+          if (Number.isFinite(saved.compressed)) stats.compressed = Number(saved.compressed)
+          if (Number.isFinite(saved.beforeChars)) stats.beforeChars = Number(saved.beforeChars)
+          if (Number.isFinite(saved.afterChars)) stats.afterChars = Number(saved.afterChars)
+          if (typeof saved.lastReason === "string") stats.lastReason = saved.lastReason
+          stats.savedPercent =
+            stats.beforeChars > 0 ? Math.round(((stats.beforeChars - stats.afterChars) / stats.beforeChars) * 100) : 0
+        }
+      } catch {}
+      const persistStats = () => {
+        try {
+          const p = (ctx as any).storage?.set?.("stats", {
+            compressed: stats.compressed,
+            beforeChars: stats.beforeChars,
+            afterChars: stats.afterChars,
+            lastReason: stats.lastReason,
+          })
+          if (p && typeof p.catch === "function") p.catch(() => {})
+        } catch {}
+      }
       type OtfRegistration = {
         events: { emit: (name: "updated", data: Readonly<Record<string, unknown>>) => Promise<void> }
       }
@@ -172,6 +197,7 @@ export default {
               ? Math.round(((stats.beforeChars - stats.afterChars) / stats.beforeChars) * 100)
               : 0
           stats.lastReason = res.reason
+          persistStats()
           notifyStats()
 
           const next = withResultText(event.result, res.output)

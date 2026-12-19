@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import plugin from "../src/index.ts"
 
 // Simulasi context plugin V2 secukupnya: setup hanya memakai ctx.tool.hook.
-async function loadPlugin(options: Record<string, unknown> = {}) {
+async function loadPlugin(options: Record<string, unknown> = {}, storageData = new Map<string, unknown>()) {
   const hooks: Record<string, (event: any) => Promise<void> | void> = {}
   const rpcCapture: { handlers?: Record<string, (input: any) => Promise<any>>; emitted: Array<[string, unknown]> } = {
     emitted: [],
@@ -11,6 +11,12 @@ async function loadPlugin(options: Record<string, unknown> = {}) {
   const ctx: any = {
     app: { version: "test" },
     options,
+    storage: {
+      get: async (k: string) => storageData.get(k),
+      set: async (k: string, v: unknown) => {
+        storageData.set(k, v)
+      },
+    },
     tool: {
       hook: async (name: string, cb: (event: any) => Promise<void> | void) => {
         hooks[name] = cb
@@ -93,6 +99,27 @@ describe("wiring plugin V2 (mock ctx)", () => {
     assert.ok(after.beforeChars >= raw.length)
     assert.ok(after.savedPercent > 0)
     assert.ok(rpc.emitted.some(([name]) => name === "updated"))
+  })
+
+  test("statistik RPC pulih dari storage setelah setup ulang (lintas restart)", async () => {
+    const storageData = new Map<string, unknown>()
+    const first = await loadPlugin({}, storageData)
+    const raw = Array.from({ length: 300 }, (_, i) => String(i + 1)).join("\n")
+    await first["execute.before"]({ tool: "shell", id: "persist1", input: { command: "seq 1 300" } })
+    await first["execute.after"]({
+      tool: "shell",
+      id: "persist1",
+      input: { command: "seq 1 300" },
+      status: "completed",
+      result: { output: raw },
+    })
+    await new Promise((r) => setTimeout(r, 10))
+    const second = await loadPlugin({}, storageData)
+    const rpc = (second as any).__rpc as { handlers?: Record<string, (input: any) => Promise<any>> }
+    const restored = await rpc.handlers!.stats({})
+    assert.equal(restored.compressed, 1)
+    assert.ok(restored.beforeChars >= raw.length)
+    assert.ok(restored.savedPercent > 0)
   })
 
   test("bentuk content string juga diproses", async () => {

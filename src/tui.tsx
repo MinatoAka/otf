@@ -59,6 +59,7 @@ export default Plugin.define({
     })()
     let connected = false
     let lastError = ""
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
     const refresh = async (): Promise<void> => {
       const attempts: Array<() => Promise<unknown>> = [
         () => client.stats({}, { location: loc } as never),
@@ -80,6 +81,10 @@ export default Plugin.define({
             }
             connected = true
             lastError = ""
+            if (retryTimer) {
+              clearTimeout(retryTimer)
+              retryTimer = undefined
+            }
             return
           } catch (err) {
             lastError = err instanceof Error ? err.message : String(err)
@@ -88,6 +93,15 @@ export default Plugin.define({
         if (round < 2) await new Promise((r) => setTimeout(r, 700))
       }
       connected = false
+      // Registrasi handler bisa lebih lambat dari jendela percobaan di
+      // atas (device sibuk): jadwalkan ulang sampai tersambung, supaya
+      // detail tidak hilang permanen hanya karena kalah balapan start.
+      if (!retryTimer) {
+        retryTimer = setTimeout(() => {
+          retryTimer = undefined
+          void refresh()
+        }, 1500)
+      }
     }
     void refresh()
 
@@ -151,6 +165,7 @@ export default Plugin.define({
     }))
 
     return () => {
+      if (retryTimer) clearTimeout(retryTimer)
       unsubscribe()
       stopHome()
       stopPrompt()
