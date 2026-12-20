@@ -43,7 +43,11 @@ sementara annotation CI (`::error`, `::warning`, `::fatal`,
   command palette dengan judul "OTF: tampilkan statistik kompresi".
 
 Statistik mengalir dari server part ke TUI part lewat RPC internal plugin
-(`src/rpc.ts`), jadi footer selalu mengikuti keadaan terkini.
+(`src/rpc.ts`), jadi footer selalu mengikuti keadaan terkini. Statistik
+server dipersistensikan (storage plugin) dan ditulis balik tiap kompresi,
+jadi angkanya bertahan lintas restart server; bila panggilan pertama di
+TUI kalah balapan dengan registrasi handler, TUI me-retry terjadwal
+sampai tersambung.
 
 > Catatan: setelah memasang/mengupdate OTF, **restart OpenCode** (atau
 > `/reload`) supaya server membaca ulang `package.json` dan menemukan bagian

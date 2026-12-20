@@ -73,7 +73,8 @@ Shim V1 di export yang sama memakai mesin yang sama persis
   quote, lalu mengklasifikasikan tiap segmen; jenis yang dipakai adalah
   segmen non-generic **pertama**. Format yang dikenal: git
   status/log/diff, go test, cargo test/build, node test, pytest,
-  go vet, traceback Python, listing, build generik, JSON generik.
+  go vet, traceback Python, listing, build generik, JSON generik,
+  diagnostik Rust (`rustc`/`rustfmt`), `cargo bench`, dan `github-actions`.
 - Compressor khusus bekerja per format (ringkasan sukses, detail gagal
   utuh). Bila hasilnya masih sangat panjang dan bukan kasus
   "gagal + safe", ia diteruskan ke kompresi generik
