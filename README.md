@@ -98,4 +98,4 @@ ringkasan. Isinya:
 - [Troubleshooting](docs/troubleshooting.md) — tabel masalah instalasi dan perilaku yang tampak seperti bug (padahal normal)
 - [Hasil Test & Verifikasi](docs/hasil-test.md) — bukti pengujian live, optimasi v0.2.0, dan batas proses pengujiannya
 
-Lisensi: MIT ([LICENSE](LICENSE)).
+Lisensi: MITNC — MIT plus klausul No Claude ([LICENSE](LICENSE)).
