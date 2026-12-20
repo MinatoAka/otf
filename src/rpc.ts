@@ -8,6 +8,9 @@ export const OtfRpc = Rpc.define({
     stats: {
       input: {
         type: "object",
+        properties: {
+          sessionID: { type: "string", description: "Session bucket to read (default: most recently active session)" },
+        },
         additionalProperties: false,
       },
       output: {

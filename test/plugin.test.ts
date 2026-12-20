@@ -122,6 +122,62 @@ describe("wiring plugin V2 (mock ctx)", () => {
     assert.ok(restored.savedPercent > 0)
   })
 
+  test("statistik per sesi: bucket terpisah, default = sesi terakhir aktif", async () => {
+    const storageData = new Map<string, unknown>()
+    const hooks = await loadPlugin({}, storageData)
+    const rpc = (hooks as any).__rpc as {
+      handlers?: Record<string, (input: any) => Promise<any>>
+      emitted: Array<[string, unknown]>
+    }
+    const compressOnce = async (id: string, sessionID: string, tag: string) => {
+      const raw = Array.from({ length: 300 }, (_, i) => `${tag}-${i}`).join("\n")
+      await hooks["execute.before"]({ tool: "shell", id, sessionID, input: { command: "seq 1 300" } })
+      await hooks["execute.after"]({ tool: "shell", id, sessionID, input: { command: "seq 1 300" }, status: "completed", result: { output: raw } })
+    }
+    await compressOnce("pa1", "ses-a", "a")
+    await compressOnce("pb1", "ses-b", "b")
+    await compressOnce("pa2", "ses-a", "a2")
+
+    const a = await rpc.handlers!.stats({ sessionID: "ses-a" })
+    const b = await rpc.handlers!.stats({ sessionID: "ses-b" })
+    const last = await rpc.handlers!.stats({})
+    assert.equal(a.compressed, 2)
+    assert.equal(b.compressed, 1)
+    // Tanpa sessionID: bucket sesi terakhir yang aktif (ses-a).
+    assert.equal(last.compressed, 2)
+    // Event updated membawa angka bucket sesi yang baru saja terkompresi.
+    assert.deepEqual(rpc.emitted.map(([, d]: any) => d.compressed), [1, 1, 2])
+  })
+
+  test("statistik per sesi: bucket lama di-prune saat muat; migrasi format kumulatif lama", async () => {
+    const now = Date.now()
+    const storageData = new Map<string, unknown>([
+      [
+        "statsBySession",
+        {
+          "ses-baru": { compressed: 3, beforeChars: 3000, afterChars: 1000, lastReason: "generic-truncate", updatedAt: now },
+          "ses-lama": { compressed: 9, beforeChars: 9000, afterChars: 1000, lastReason: "generic-truncate", updatedAt: now - 31 * 24 * 60 * 60 * 1000 },
+        },
+      ],
+    ])
+    const hooks = await loadPlugin({}, storageData)
+    const rpc = (hooks as any).__rpc as { handlers?: Record<string, (input: any) => Promise<any>> }
+    assert.equal((await rpc.handlers!.stats({ sessionID: "ses-baru" })).compressed, 3)
+    assert.equal((await rpc.handlers!.stats({ sessionID: "ses-lama" })).compressed, 0)
+    // Default = sesi freshest yang selamat dari prune.
+    assert.equal((await rpc.handlers!.stats({})).compressed, 3)
+
+    // Migrasi sekali dari key kumulatif lama ("stats") ke bucket default.
+    const legacyStorage = new Map<string, unknown>([
+      ["stats", { compressed: 5, beforeChars: 5000, afterChars: 2000, lastReason: "generic-truncate" }],
+    ])
+    const legacyHooks = await loadPlugin({}, legacyStorage)
+    const legacyRpc = (legacyHooks as any).__rpc as { handlers?: Record<string, (input: any) => Promise<any>> }
+    const migrated = await legacyRpc.handlers!.stats({})
+    assert.equal(migrated.compressed, 5)
+    assert.equal(migrated.savedPercent, 60)
+  })
+
   test("bentuk content string juga diproses", async () => {
     const hooks = await loadPlugin()
     const raw = Array.from({ length: 300 }, (_, i) => `baris-${i}`).join("\n")

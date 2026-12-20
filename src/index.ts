@@ -76,37 +76,76 @@ export default {
 
       // Statistik untuk penanda TUI (footer/toast/perintah /otf). Didaftarkan
       // sebelum cek `enabled` supaya TUI tetap bisa membaca status nonaktif.
-      const stats: OtfStats = {
-        enabled: options.enabled,
-        mode: options.mode,
-        compressed: 0,
-        beforeChars: 0,
-        afterChars: 0,
-        savedPercent: 0,
-        lastReason: "",
+      // Statistik PER SESI untuk penanda TUI: satu bucket per sessionID,
+      // dipersistensikan ke storage plugin (record sesi lama di-prune:
+      // maks. 100 sesi, umur 30 hari) supaya detail tidak hilang saat
+      // server restart, tapi juga tidak menumpuk jadi satu total abadi.
+      // Tanpa sessionID eksplisit, handler menjawab bucket sesi terakhir
+      // yang aktif — TUI tidak punya akses sessionID aktifnya sendiri.
+      type StatsBucket = { compressed: number; beforeChars: number; afterChars: number; lastReason: string; updatedAt: number }
+      const emptyBucket = (): StatsBucket => ({ compressed: 0, beforeChars: 0, afterChars: 0, lastReason: "", updatedAt: 0 })
+      const buckets = new Map<string, StatsBucket>()
+      let lastSessionId = "__default__"
+      const pruneBuckets = () => {
+        const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000
+        const sorted = [...buckets.entries()].sort((a, b) => b[1].updatedAt - a[1].updatedAt)
+        sorted.forEach(([key, v], i) => {
+          if (i >= 100 || v.updatedAt < cutoff) buckets.delete(key)
+        })
       }
-      // Statistik kumulatif lintas restart: dimuat dari storage plugin
-      // sebelum handler RPC terdaftar dan ditulis balik setiap kompresi,
-      // supaya detail TUI tidak hilang hanya karena server restart.
-      try {
-        const saved = (await (ctx as any).storage?.get?.("stats")) as Record<string, unknown> | undefined
-        if (saved && typeof saved === "object") {
-          if (Number.isFinite(saved.compressed)) stats.compressed = Number(saved.compressed)
-          if (Number.isFinite(saved.beforeChars)) stats.beforeChars = Number(saved.beforeChars)
-          if (Number.isFinite(saved.afterChars)) stats.afterChars = Number(saved.afterChars)
-          if (typeof saved.lastReason === "string") stats.lastReason = saved.lastReason
-          stats.savedPercent =
-            stats.beforeChars > 0 ? Math.round(((stats.beforeChars - stats.afterChars) / stats.beforeChars) * 100) : 0
+      const bucketFor = (sid: string): StatsBucket => {
+        let b = buckets.get(sid)
+        if (!b) {
+          b = emptyBucket()
+          buckets.set(sid, b)
         }
+        return b
+      }
+      const savedPercentOf = (b: StatsBucket): number =>
+        b.beforeChars > 0 ? Math.round(((b.beforeChars - b.afterChars) / b.beforeChars) * 100) : 0
+      try {
+        const saved = (await (ctx as any).storage?.get?.("statsBySession")) as Record<string, any> | undefined
+        if (saved && typeof saved === "object") {
+          for (const [sid, v] of Object.entries(saved)) {
+            if (!v || typeof v !== "object") continue
+            buckets.set(sid, {
+              compressed: Number.isFinite(v.compressed) ? Number(v.compressed) : 0,
+              beforeChars: Number.isFinite(v.beforeChars) ? Number(v.beforeChars) : 0,
+              afterChars: Number.isFinite(v.afterChars) ? Number(v.afterChars) : 0,
+              lastReason: typeof v.lastReason === "string" ? v.lastReason : "",
+              updatedAt: Number.isFinite(v.updatedAt) ? Number(v.updatedAt) : 0,
+            })
+          }
+        } else {
+          // Migrasi sekali dari format kumulatif lama (key "stats").
+          const legacy = (await (ctx as any).storage?.get?.("stats")) as Record<string, unknown> | undefined
+          if (legacy && typeof legacy === "object" && Number(legacy.compressed) > 0) {
+            buckets.set("__default__", {
+              compressed: Number(legacy.compressed) || 0,
+              beforeChars: Number(legacy.beforeChars) || 0,
+              afterChars: Number(legacy.afterChars) || 0,
+              lastReason: typeof legacy.lastReason === "string" ? legacy.lastReason : "",
+              // `now`, bukan 0: pruneBuckets() di bawah langsung menghapus
+              // bucket berumur >30 hari / updatedAt=0 sebelum sempat dibaca.
+              updatedAt: Date.now(),
+            })
+          }
+        }
+        pruneBuckets()
+        let best = ""
+        let bestAt = -1
+        for (const [sid, b] of buckets) {
+          if (b.updatedAt > bestAt) {
+            bestAt = b.updatedAt
+            best = sid
+          }
+        }
+        if (best) lastSessionId = best
       } catch {}
       const persistStats = () => {
         try {
-          const p = (ctx as any).storage?.set?.("stats", {
-            compressed: stats.compressed,
-            beforeChars: stats.beforeChars,
-            afterChars: stats.afterChars,
-            lastReason: stats.lastReason,
-          })
+          pruneBuckets()
+          const p = (ctx as any).storage?.set?.("statsBySession", Object.fromEntries(buckets))
           if (p && typeof p.catch === "function") p.catch(() => {})
         } catch {}
       }
@@ -117,15 +156,28 @@ export default {
       try {
         if (typeof ctx.rpc?.register === "function") {
           registration = await ctx.rpc.register(OtfRpc, {
-            stats: async () => ({ ...stats }),
+            stats: async (input: any) => {
+              const sid = typeof input?.sessionID === "string" && input.sessionID ? input.sessionID : lastSessionId
+              const b = buckets.get(sid) ?? emptyBucket()
+              const out: OtfStats = {
+                enabled: options.enabled,
+                mode: options.mode,
+                compressed: b.compressed,
+                beforeChars: b.beforeChars,
+                afterChars: b.afterChars,
+                savedPercent: savedPercentOf(b),
+                lastReason: b.lastReason,
+              }
+              return out
+            },
           })
         }
       } catch (err) {
         console.error("[otf] pendaftaran RPC dilewati karena error:", err)
       }
-      const notifyStats = () => {
+      const notifyStats = (b: StatsBucket) => {
         void registration?.events
-          ?.emit("updated", { compressed: stats.compressed, savedPercent: stats.savedPercent })
+          ?.emit("updated", { compressed: b.compressed, savedPercent: savedPercentOf(b) })
           ?.catch(() => {})
       }
 
@@ -173,6 +225,8 @@ export default {
           if (event.status !== "completed") return
           if (!matchTool(event.tool, options.tools)) return
           if (!command) return
+          const sid = typeof event.sessionID === "string" && event.sessionID ? event.sessionID : "__default__"
+          lastSessionId = sid
 
           const text = readResultText(event.result)
           if (text === undefined) return
@@ -189,16 +243,14 @@ export default {
           res = dedupe(event.sessionID, command, text, res)
           if (!res.changed) return
 
-          stats.compressed++
-          stats.beforeChars += res.beforeChars
-          stats.afterChars += res.afterChars
-          stats.savedPercent =
-            stats.beforeChars > 0
-              ? Math.round(((stats.beforeChars - stats.afterChars) / stats.beforeChars) * 100)
-              : 0
-          stats.lastReason = res.reason
+          const bucket = bucketFor(sid)
+          bucket.compressed++
+          bucket.beforeChars += res.beforeChars
+          bucket.afterChars += res.afterChars
+          bucket.lastReason = res.reason
+          bucket.updatedAt = Date.now()
           persistStats()
-          notifyStats()
+          notifyStats(bucket)
 
           const next = withResultText(event.result, res.output)
           const prevMeta =
