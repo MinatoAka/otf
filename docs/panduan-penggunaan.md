@@ -18,6 +18,16 @@ Selain kompresi per output, OTF juga mendedupe lintas panggilan: output
 yang *persis sama* yang muncul lagi dalam satu sesi diganti penanda
 sidik pendek (cache maks. 50 entri, dibersihkan saat compaction).
 
+Format yang dikenal diperlakukan sesuai strukturnya (test, git, build,
+`go vet`, traceback Python, diagnostik Rust `rustc`/`rustfmt`, `cargo
+bench`, listing, JSON) — ringkasan sukses, detail gagal selalu utuh.
+
+Tool yang isinya adalah tujuan panggilan — `webfetch`, `websearch`, dan
+hasil tool plugin (`builder_*`, `reviewer_*`, `deployer_*`, `memory_*`,
+`writer_*` bila ditambahkan ke opsi `tools`) — masuk jalur **soft**:
+hanya minify JSON lossless, dedupe, dan pembersihan; isi tengahnya
+tidak pernah dipotong head+tail oleh OTF.
+
 Plugin ini tidak mengubah prompt, input tool, atau command yang
 dijalankan. Kompresi hanya terjadi *setelah* eksekusi, pada teks hasil
 tool yang dibaca model.
