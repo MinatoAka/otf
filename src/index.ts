@@ -80,14 +80,56 @@ export default {
       // dipersistensikan ke storage plugin (record sesi lama di-prune:
       // maks. 100 sesi, umur 30 hari) supaya detail tidak hilang saat
       // server restart, tapi juga tidak menumpuk jadi satu total abadi.
+      // Counter bucket juga auto-reset tiap 24 jam (jendela bergulir dari
+      // kompresi pertama pada jendela berjalan, `windowStartAt`) — sesi
+      // yang sama tidak menumpuk angka selamanya. Bucket lama tanpa
+      // `windowStartAt` dijangkarkan ke `updatedAt` terakhirnya.
       // Tanpa sessionID eksplisit, handler menjawab bucket sesi terakhir
       // yang aktif — TUI tidak punya akses sessionID aktifnya sendiri.
-      type StatsBucket = { compressed: number; beforeChars: number; afterChars: number; lastReason: string; updatedAt: number }
-      const emptyBucket = (): StatsBucket => ({ compressed: 0, beforeChars: 0, afterChars: 0, lastReason: "", updatedAt: 0 })
+      const DAY_MS = 24 * 60 * 60 * 1000
+      type StatsBucket = {
+        compressed: number
+        beforeChars: number
+        afterChars: number
+        lastReason: string
+        updatedAt: number
+        windowStartAt: number
+      }
+      const emptyBucket = (): StatsBucket => ({
+        compressed: 0,
+        beforeChars: 0,
+        afterChars: 0,
+        lastReason: "",
+        updatedAt: 0,
+        windowStartAt: Date.now(),
+      })
       const buckets = new Map<string, StatsBucket>()
       let lastSessionId = "__default__"
+      // Nolkan counter bila jendela 24 jam bucket ini sudah lewat.
+      // Mengembalikan true bila bucket berubah (reset atau jangkar baru)
+      // sehingga pemanggil bisa mempersistensikan bentuk terbarunya.
+      const normalizeDailyBucket = (b: StatsBucket, now = Date.now()): boolean => {
+        const anchor = b.windowStartAt > 0 ? b.windowStartAt : b.updatedAt
+        if (!anchor) {
+          b.windowStartAt = now
+          return true
+        }
+        if (now - anchor >= DAY_MS) {
+          b.compressed = 0
+          b.beforeChars = 0
+          b.afterChars = 0
+          b.lastReason = ""
+          b.windowStartAt = now
+          return true
+        }
+        if (!b.windowStartAt) {
+          b.windowStartAt = anchor
+          return true
+        }
+        return false
+      }
       const pruneBuckets = () => {
-        const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000
+        const cutoff = Date.now() - DAY_MS * 30
         const sorted = [...buckets.entries()].sort((a, b) => b[1].updatedAt - a[1].updatedAt)
         sorted.forEach(([key, v], i) => {
           if (i >= 100 || v.updatedAt < cutoff) buckets.delete(key)
@@ -98,11 +140,14 @@ export default {
         if (!b) {
           b = emptyBucket()
           buckets.set(sid, b)
+          return b
         }
+        normalizeDailyBucket(b)
         return b
       }
       const savedPercentOf = (b: StatsBucket): number =>
         b.beforeChars > 0 ? Math.round(((b.beforeChars - b.afterChars) / b.beforeChars) * 100) : 0
+      let normalizedOnLoad = false
       try {
         const saved = (await (ctx as any).storage?.get?.("statsBySession")) as Record<string, any> | undefined
         if (saved && typeof saved === "object") {
@@ -114,6 +159,7 @@ export default {
               afterChars: Number.isFinite(v.afterChars) ? Number(v.afterChars) : 0,
               lastReason: typeof v.lastReason === "string" ? v.lastReason : "",
               updatedAt: Number.isFinite(v.updatedAt) ? Number(v.updatedAt) : 0,
+              windowStartAt: Number.isFinite(v.windowStartAt) ? Number(v.windowStartAt) : 0,
             })
           }
         } else {
@@ -128,6 +174,7 @@ export default {
               // `now`, bukan 0: pruneBuckets() di bawah langsung menghapus
               // bucket berumur >30 hari / updatedAt=0 sebelum sempat dibaca.
               updatedAt: Date.now(),
+              windowStartAt: Date.now(),
             })
           }
         }
@@ -137,6 +184,13 @@ export default {
         try {
           await (ctx as any).storage?.remove?.("stats")
         } catch {}
+        // Jangkar + reset harian saat muat: bucket lama tanpa
+        // `windowStartAt` dijangkarkan ke updatedAt terakhirnya, dan
+        // yang jendelanya sudah lewat 24 jam dinolkan — counter sesi
+        // tidak bangkit lagi dari storage dengan angka kemarin.
+        for (const b of buckets.values()) {
+          if (normalizeDailyBucket(b)) normalizedOnLoad = true
+        }
         pruneBuckets()
         let best = ""
         let bestAt = -1
@@ -155,6 +209,9 @@ export default {
           if (p && typeof p.catch === "function") p.catch(() => {})
         } catch {}
       }
+      // Persistensikan hasil normalisasi saat muat (jangkar/reset harian)
+      // supaya storage tidak menyimpan bentuk bucket lama selamanya.
+      if (normalizedOnLoad) persistStats()
       type OtfRegistration = {
         events: { emit: (name: "updated", data: Readonly<Record<string, unknown>>) => Promise<void> }
       }
@@ -167,7 +224,10 @@ export default {
           registration = await ctx.rpc.register(OtfRpc, {
             stats: async (input: any) => {
               const sid = typeof input?.sessionID === "string" && input.sessionID ? input.sessionID : lastSessionId
-              const b = buckets.get(sid) ?? emptyBucket()
+              const stored = buckets.get(sid)
+              // Baca tidak boleh mengembalikan angka jendela kemarin:
+              // normalkan dulu (reset harian), persist bila berubah.
+              const b = stored ? (normalizeDailyBucket(stored) ? (persistStats(), stored) : stored) : emptyBucket()
               const out: OtfStats = {
                 enabled: options.enabled,
                 mode: options.mode,

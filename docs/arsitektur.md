@@ -54,7 +54,11 @@ berubah bentuk (objek ↔ string) dan server hanya menerima bentuk
 objek. Statistik server itu **per sesi**: satu bucket per `sessionID`
 (token `execute.after` selalu membawanya), dipersistensikan ke storage
 plugin `statsBySession` dan ditulis balik tiap kompresi (record sesi
-lama di-prune: maks. 100 sesi / umur 30 hari). Payload event `updated`
+lama di-prune: maks. 100 sesi / umur 30 hari). Counter bucket juga
+auto-reset tiap 24 jam (jendela bergulir dari kompresi pertama pada
+jendela berjalan, `windowStartAt`): normalisasi terjadi saat muat
+server dan saat bucket dibaca/ditulis, bucket lama tanpa
+`windowStartAt` dijangkarkan ke `updatedAt` terakhirnya. Payload event `updated`
 dan balasan RPC `stats` membawa `sessionID` bucket-nya; TUI membaca
 sesi yang sedang dilihat (route/tab host, atau input slot footer
 prompt) dan menyaring payload sesi lain, supaya footer sesi ini tidak

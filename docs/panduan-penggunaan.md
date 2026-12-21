@@ -56,11 +56,14 @@ Statistik mengalir dari server part ke TUI part lewat RPC internal plugin
 (`src/rpc.ts`), jadi footer selalu mengikuti keadaan terkini. Statistik
 itu **per sesi**: footer hanya menampilkan angka sesi yang sedang
 dilihat (sesi baru mulai dari nol), dan event sesi lain tidak menimpa
-angka sesi ini. Statistik server dipersistensikan per sesi (storage
-plugin, di-prune otomatis maks. 100 sesi / 30 hari) dan ditulis balik
-tiap kompresi, jadi angkanya bertahan lintas restart server; bila
-panggilan pertama di TUI kalah balapan dengan registrasi handler, TUI
-me-retry terjadwal sampai tersambung.
+angka sesi ini. Counter statistik sesi auto-reset tiap 24 jam
+(jendela bergulir dari kompresi pertama pada jendela berjalan), jadi
+sesi yang sama tidak menumpuk angka selamanya. Statistik server
+dipersistensikan per sesi (storage plugin, di-prune otomatis maks.
+100 sesi / 30 hari) dan ditulis balik tiap kompresi, jadi angkanya
+bertahan lintas restart server; bila panggilan pertama di TUI kalah
+balapan dengan registrasi handler, TUI me-retry terjadwal sampai
+tersambung.
 
 > Catatan: setelah memasang/mengupdate OTF, **restart OpenCode** (atau
 > `/reload`) supaya server membaca ulang `package.json` dan menemukan bagian

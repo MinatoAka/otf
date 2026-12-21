@@ -199,6 +199,40 @@ describe("wiring plugin V2 (mock ctx)", () => {
     assert.equal(orphanStorage.has("statsBySession"), true)
   })
 
+  test("auto-reset harian: bucket >24 jam dinolkan saat muat & dibaca, jendela segar utuh", async () => {
+    const now = Date.now()
+    const HOUR = 60 * 60 * 1000
+    const storageData = new Map<string, unknown>([
+      [
+        "statsBySession",
+        {
+          // Tanpa windowStartAt (format lama), terakhir aktif 25 jam lalu:
+          // dijangkarkan ke updatedAt, lalu langsung lewat 24 jam -> nol.
+          "ses-25j": { compressed: 7, beforeChars: 7000, afterChars: 3000, lastReason: "generic-truncate", updatedAt: now - 25 * HOUR },
+          // Format lama, terakhir aktif 1 jam lalu: dijangkarkan, utuh.
+          "ses-1j": { compressed: 4, beforeChars: 4000, afterChars: 2000, lastReason: "generic-truncate", updatedAt: now - HOUR },
+          // Format baru, jendela dimulai 25 jam lalu: dinolkan saat dibaca.
+          "ses-jendela": { compressed: 6, beforeChars: 6000, afterChars: 1000, lastReason: "generic-truncate", updatedAt: now - HOUR, windowStartAt: now - 25 * HOUR },
+        },
+      ],
+    ])
+    const hooks = await loadPlugin({}, storageData)
+    const rpc = (hooks as any).__rpc as { handlers?: Record<string, (input: any) => Promise<any>> }
+
+    const old = await rpc.handlers!.stats({ sessionID: "ses-25j" })
+    assert.equal(old.compressed, 0)
+    assert.equal(old.beforeChars, 0)
+    assert.equal(old.lastReason, "")
+
+    const fresh = await rpc.handlers!.stats({ sessionID: "ses-1j" })
+    assert.equal(fresh.compressed, 4)
+    assert.equal(fresh.beforeChars, 4000)
+
+    const windowed = await rpc.handlers!.stats({ sessionID: "ses-jendela" })
+    assert.equal(windowed.compressed, 0)
+    assert.deepEqual(windowed.sessionID, "ses-jendela")
+  })
+
   test("bentuk content string juga diproses", async () => {
     const hooks = await loadPlugin()
     const raw = Array.from({ length: 300 }, (_, i) => `baris-${i}`).join("\n")

@@ -306,3 +306,19 @@ sesi mana pun. Perbaikan:
   yatim — teruji pada mock storage.
 - Suite: tests 69 (+2 assertions sessionID/cleanup pada test
   statistik yang ada), pass 69, fail 0; typecheck bersih.
+
+### v0.7.2 — auto-reset harian counter statistik (2026-12-21)
+
+- Bucket statistik kini membawa `windowStartAt`; counter
+  (`compressed`, `beforeChars`, `afterChars`, `lastReason`)
+  dinolkan otomatis bila jendela 24 jam sejak kompresi pertama pada
+  jendela berjalan sudah lewat. Normalisasi terjadi saat muat server,
+  saat bucket dibaca RPC, dan saat kompresi baru ditulis — tidak ada
+  jalur yang mengembalikan angka jendela kemarin.
+- Bucket lama tanpa `windowStartAt` dijangkarkan ke `updatedAt`
+  terakhirnya (bukan ke waktu muat), sehingga bucket yang memang
+  sudah >24 jam tidak tampil lagi dengan angka kemarin.
+- Test baru `auto-reset harian` memverifikasi tiga kasus persis:
+  bucket format lama 25 jam -> nol; bucket format lama 1 jam -> utuh;
+  bucket berjendela 25 jam -> nol saat dibaca.
+- Suite: tests 70, pass 70, fail 0; typecheck bersih.
