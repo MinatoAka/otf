@@ -51,9 +51,17 @@ TUI (`./tui`), dan RPC (`./rpc`) — semuanya dari package
    `POST /api/rpc/otf/stats` di log server). Bentuk location dari host
 dinormalisasi ke `{directory}` di TUI karena antar versi core ia
 berubah bentuk (objek ↔ string) dan server hanya menerima bentuk
-objek. Statistik server dipersistensikan ke storage plugin dan
-   ditulis balik tiap kompresi (kumulatif lintas restart); TUI
-   me-retry terjadwal sampai RPC tersambung. Sesudah OTF, core v2.6.4+
+objek. Statistik server itu **per sesi**: satu bucket per `sessionID`
+(token `execute.after` selalu membawanya), dipersistensikan ke storage
+plugin `statsBySession` dan ditulis balik tiap kompresi (record sesi
+lama di-prune: maks. 100 sesi / umur 30 hari). Payload event `updated`
+dan balasan RPC `stats` membawa `sessionID` bucket-nya; TUI membaca
+sesi yang sedang dilihat (route/tab host, atau input slot footer
+prompt) dan menyaring payload sesi lain, supaya footer sesi ini tidak
+mengikuti sesi mana pun yang terakhir menulis. Key legacy kumulatif
+`stats` dihapus storage sesudah migrasi — termasuk bila yatim karena
+`statsBySession` sudah terisi lebih dulu. TUI me-retry terjadwal
+sampai RPC tersambung. Sesudah OTF, core v2.6.4+
    memotong output tool yang masih panjang dari tengah (head+tail,
    penanda + file tersimpan) sesuai `tool_output` — jaring pengaman
    terakhir, bukan pengganti kompresi sadar-struktur OTF. Jalur soft

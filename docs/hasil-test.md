@@ -279,3 +279,30 @@ gofmt -l . — tidak ada output
   Demo live di halaman ini direkam dengan config default saat itu
   (kepala 60 + ekor 40); config terpasang kini lebih ketat
   (`maxLines: 90`, kepala 45 + ekor 30).
+
+## Jejak per versi
+
+### v0.7.0 — statistik per sesi (2026-12-20)
+
+- Bucket per `sessionID` di storage plugin (`statsBySession`), prune
+  maks. 100 sesi / umur 30 hari; migrasi sekali dari key kumulatif
+  lama. Suite penuh saat rilis: tests 69, pass 69, fail 0;
+  typecheck bersih; CI run sukses.
+
+### v0.7.1 — footer terikat sesi yang dilihat (2026-12-21)
+
+Temuan live dari storage plugin (`kv` opencode.db): bucket tersimpan
+71 kompresi untuk satu sesi berumur panjang, key legacy `stats`
+(53 kompresi kumulatif) tertinggal yatim karena migrasi hanya jalan
+bila `statsBySession` belum ada, dan TUI menerapkan payload `updated`
+sesi mana pun. Perbaikan:
+
+- Payload event `updated` dan balasan RPC `stats` kini membawa
+  `sessionID` bucket-nya.
+- TUI membaca sesi yang dilihat dari route/tab host dan input slot
+  footer prompt, mengoperkannya ke RPC `stats`, dan menyaring payload
+  event sesi lain.
+- Key legacy `stats` selalu dihapus sesudah setup — termasuk kasus
+  yatim — teruji pada mock storage.
+- Suite: tests 69 (+2 assertions sessionID/cleanup pada test
+  statistik yang ada), pass 69, fail 0; typecheck bersih.

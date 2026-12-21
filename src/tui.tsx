@@ -19,6 +19,7 @@ export default Plugin.define({
       afterChars: 0,
       savedPercent: 0,
       lastReason: "",
+      sessionID: "",
     })
 
     // Label footer sengaja sesingkat mungkin — cukup `otf • safe` sebagai
@@ -27,6 +28,24 @@ export default Plugin.define({
       const s = stats()
       if (!s.enabled) return "otf • off"
       return s.compressed > 0 ? `otf • ${s.mode} (${s.compressed})` : `otf • ${s.mode}`
+    }
+
+    // Sesi yang sedang dilihat TUI: dari route host bila bentuknya sesi,
+    // fallback ke tab aktif. Dipakai untuk membaca bucket yang benar dan
+    // menyaring payload event — tanpa ini footer mengikuti sesi mana pun
+    // yang terakhir menulis (angka terasa "tidak reset" antar sesi).
+    const viewedSessionId = (): string | undefined => {
+      try {
+        const route = context.ui.router.current() as { type?: string; sessionID?: string }
+        if (route?.type === "session" && typeof route.sessionID === "string" && route.sessionID) return route.sessionID
+      } catch {}
+      try {
+        const tabs = context.ui.tabs.list() as unknown as Array<{ sessionID?: string; active?: boolean }>
+        const active = tabs.find((t) => t?.active && typeof t.sessionID === "string" && t.sessionID)
+        if (active) return active.sessionID
+      } catch {}
+      const cur = stats().sessionID
+      return cur ? cur : undefined
     }
 
     const client = context.client.rpc(OtfRpc)
@@ -61,9 +80,11 @@ export default Plugin.define({
     let lastError = ""
     let retryTimer: ReturnType<typeof setTimeout> | undefined
     const refresh = async (): Promise<void> => {
+      const viewed = viewedSessionId()
+      const statsInput = viewed ? { sessionID: viewed } : {}
       const attempts: Array<() => Promise<unknown>> = [
-        () => client.stats({}, { location: loc } as never),
-        () => client.stats({}),
+        () => client.stats(statsInput, { location: loc } as never),
+        () => client.stats(statsInput),
       ]
       // Core baru tidak lagi menunggu registrasi plugin sebelum menjawab
       // RPC: panggilan pertama bisa balapan dengan registrasi handler.
@@ -76,7 +97,11 @@ export default Plugin.define({
             const data = (await attempts[i]()) as OtfStats
             // Fallback tanpa location membaca bucket default yang kosong —
             // jangan sampai itu menimpa angka hidup dari payload event.
-            if (!(i > 0 && data.compressed === 0 && stats().compressed > 0)) {
+            // Payload dengan sessionID berbeda dari yang dilihat juga
+            // tidak boleh menimpa: itu angka sesi lain.
+            const viewedNow = viewedSessionId()
+            const belongs = !data.sessionID || !viewedNow || data.sessionID === viewedNow
+            if (belongs && !(i > 0 && data.compressed === 0 && stats().compressed > 0)) {
               setStats(data)
             }
             connected = true
@@ -106,14 +131,19 @@ export default Plugin.define({
     void refresh()
 
     const unsubscribe = client.events.on("updated", (event) => {
-      // Payload event membawa angka terbaru — pakai langsung sebagai sinyal
-      // hidup, lalu refresh untuk field lengkapnya (beforeChars/lastReason).
-      const data = event.data
+      // Payload event membawa angka terbaru sesi yang barusan terkompresi.
+      // Hanya terapkan bila sesi itu yang sedang dilihat — event sesi lain
+      // tidak boleh menggeser angka footer sesi ini.
+      const data = event.data as { compressed?: unknown; savedPercent?: unknown; sessionID?: unknown }
+      const sid = typeof data.sessionID === "string" ? data.sessionID : ""
+      const viewed = viewedSessionId()
+      if (sid && viewed && sid !== viewed) return
       if (Number.isFinite(data.compressed) && Number.isFinite(data.savedPercent)) {
         setStats((s) => ({
           ...s,
           compressed: data.compressed as number,
           savedPercent: data.savedPercent as number,
+          ...(sid ? { sessionID: sid } : {}),
         }))
         connected = true
         lastError = ""
@@ -127,7 +157,13 @@ export default Plugin.define({
     })
     const stopPrompt = context.ui.slot({
       append: "prompt.footer.status",
-      render: () => <text fg={context.theme.text.base}>{label()}</text>,
+      // Input slot membawa sessionID footer prompt ini; bila berbeda dari
+      // sesi terakhir yang dibaca, refresh bucket sesi itu.
+      render: (input: { sessionID?: string }) => {
+        const sid = typeof input?.sessionID === "string" && input.sessionID ? input.sessionID : undefined
+        if (sid && sid !== stats().sessionID) void refresh()
+        return <text fg={context.theme.text.base}>{label()}</text>
+      },
     })
 
     context.ui.toast.show({

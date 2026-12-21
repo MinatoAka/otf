@@ -23,8 +23,9 @@ export const OtfRpc = Rpc.define({
           afterChars: { type: "number" },
           savedPercent: { type: "number" },
           lastReason: { type: "string" },
+          sessionID: { type: "string" },
         },
-        required: ["enabled", "mode", "compressed", "beforeChars", "afterChars", "savedPercent", "lastReason"],
+        required: ["enabled", "mode", "compressed", "beforeChars", "afterChars", "savedPercent", "lastReason", "sessionID"],
         additionalProperties: false,
       },
     },
@@ -36,8 +37,9 @@ export const OtfRpc = Rpc.define({
         properties: {
           compressed: { type: "number" },
           savedPercent: { type: "number" },
+          sessionID: { type: "string" },
         },
-        required: ["compressed", "savedPercent"],
+        required: ["compressed", "savedPercent", "sessionID"],
         additionalProperties: false,
       },
     },
@@ -52,4 +54,5 @@ export interface OtfStats {
   afterChars: number
   savedPercent: number
   lastReason: string
+  sessionID: string
 }

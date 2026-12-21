@@ -131,6 +131,12 @@ export default {
             })
           }
         }
+        // Bersihkan key legacy: bila statsBySession sudah ada, migrasi di
+        // atas tidak pernah membaca "stats" — key itu yatim selamanya
+        // (terverifikasi live: 53 kompresi kumulatif tertinggal).
+        try {
+          await (ctx as any).storage?.remove?.("stats")
+        } catch {}
         pruneBuckets()
         let best = ""
         let bestAt = -1
@@ -153,6 +159,9 @@ export default {
         events: { emit: (name: "updated", data: Readonly<Record<string, unknown>>) => Promise<void> }
       }
       let registration: OtfRegistration | undefined
+      // Bucket sesi mana yang barusan berubah, supaya payload event bisa
+      // membawa sessionID dan TUI tidak menumpang sesi lain.
+      let lastBucketId = lastSessionId
       try {
         if (typeof ctx.rpc?.register === "function") {
           registration = await ctx.rpc.register(OtfRpc, {
@@ -167,6 +176,7 @@ export default {
                 afterChars: b.afterChars,
                 savedPercent: savedPercentOf(b),
                 lastReason: b.lastReason,
+                sessionID: sid,
               }
               return out
             },
@@ -177,7 +187,7 @@ export default {
       }
       const notifyStats = (b: StatsBucket) => {
         void registration?.events
-          ?.emit("updated", { compressed: b.compressed, savedPercent: savedPercentOf(b) })
+          ?.emit("updated", { compressed: b.compressed, savedPercent: savedPercentOf(b), sessionID: lastBucketId })
           ?.catch(() => {})
       }
 
@@ -244,6 +254,7 @@ export default {
           if (!res.changed) return
 
           const bucket = bucketFor(sid)
+          lastBucketId = sid
           bucket.compressed++
           bucket.beforeChars += res.beforeChars
           bucket.afterChars += res.afterChars

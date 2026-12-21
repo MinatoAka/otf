@@ -16,6 +16,9 @@ async function loadPlugin(options: Record<string, unknown> = {}, storageData = n
       set: async (k: string, v: unknown) => {
         storageData.set(k, v)
       },
+      remove: async (k: string) => {
+        storageData.delete(k)
+      },
     },
     tool: {
       hook: async (name: string, cb: (event: any) => Promise<void> | void) => {
@@ -147,6 +150,12 @@ describe("wiring plugin V2 (mock ctx)", () => {
     assert.equal(last.compressed, 2)
     // Event updated membawa angka bucket sesi yang baru saja terkompresi.
     assert.deepEqual(rpc.emitted.map(([, d]: any) => d.compressed), [1, 1, 2])
+    // Payload dan balasan RPC membawa sessionID bucket-nya, supaya TUI
+    // bisa menyaring event sesi lain dari yang sedang dilihat.
+    assert.deepEqual(rpc.emitted.map(([, d]: any) => d.sessionID), ["ses-a", "ses-b", "ses-a"])
+    assert.equal(a.sessionID, "ses-a")
+    assert.equal(b.sessionID, "ses-b")
+    assert.equal(last.sessionID, "ses-a")
   })
 
   test("statistik per sesi: bucket lama di-prune saat muat; migrasi format kumulatif lama", async () => {
@@ -176,6 +185,18 @@ describe("wiring plugin V2 (mock ctx)", () => {
     const migrated = await legacyRpc.handlers!.stats({})
     assert.equal(migrated.compressed, 5)
     assert.equal(migrated.savedPercent, 60)
+    // Key legacy dihapus sesudah migrasi.
+    assert.equal(legacyStorage.has("stats"), false)
+
+    // Key legacy yatim (statsBySession sudah ada) juga dibersihkan,
+    // bukan dibiarkan tertinggal seperti temuan live 20 Des.
+    const orphanStorage = new Map<string, unknown>([
+      ["statsBySession", { "ses-x": { compressed: 1, beforeChars: 10, afterChars: 5, lastReason: "x", updatedAt: now } }],
+      ["stats", { compressed: 53, beforeChars: 100, afterChars: 90, lastReason: "generic-cleanup" }],
+    ])
+    await loadPlugin({}, orphanStorage)
+    assert.equal(orphanStorage.has("stats"), false)
+    assert.equal(orphanStorage.has("statsBySession"), true)
   })
 
   test("bentuk content string juga diproses", async () => {
@@ -288,6 +309,7 @@ describe("wiring plugin V2 (mock ctx)", () => {
       afterChars: 0,
       savedPercent: 0,
       lastReason: "",
+      sessionID: "__default__",
     })
 
     const raw = Array.from({ length: 300 }, (_, i) => String(i + 1)).join("\n")
