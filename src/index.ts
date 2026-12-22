@@ -14,7 +14,7 @@ import {
   type SessionDedupeCache,
 } from "./filters.ts"
 import { OtfRpc, type OtfStats } from "./rpc.ts"
-import { fetchWindow, listStoredOutputs, storeFullOutput } from "./full-store.ts"
+import { fetchWindow, listStoredOutputs, searchStoredOutputs, storeFullOutput } from "./full-store.ts"
 
 // OTF (OpenCode Token Filter): plugin yang memangkas output terlalu panjang sebelum masuk konteks LLM.
 // Implementasi native TypeScript: tidak ada binary eksternal dan tidak ada
@@ -593,6 +593,30 @@ export default {
             const lines = entries.map((e) => `${e.id} (${e.bytes} B, ${e.lines} baris, ${e.mtime})`)
             const stateBlock = [`<otf_state session="${sid}" stored="${entries.length}">`, ...lines.slice(0, 20)].join("\n").slice(0, 2048)
             return otfToolResult({ ok: true, sessionID: sid, stored: entries.length, entries, stateBlock })
+          },
+        })
+        editor.add({
+          name: "otf_search",
+          description:
+            "Search this session's locally stored full tool outputs (case-insensitive substring) and return only matching ref ids, line numbers, and short snippets. Bounded: newest 100 stored files, 8 MB read budget, at most 20 matches. Use otf_fetch on a returned id for the full window around a match; omit sessionID for the most recent session.",
+          input: {
+            type: "object",
+            properties: {
+              query: { type: "string", minLength: 1, description: "Keyword/phrase to find in stored outputs" },
+              limit: { type: "integer", minimum: 1, maximum: 20, description: "Max matches to return (default 10)" },
+              sessionID: { type: "string", description: "Owning session (default: most recent active session)" },
+            },
+            required: ["query"],
+            additionalProperties: false,
+          },
+          options: { namespace: "otf" },
+          execute: async (input: any) => {
+            const sid = typeof input?.sessionID === "string" && input.sessionID ? input.sessionID : lastSessionId
+            const query = typeof input?.query === "string" ? input.query.trim() : ""
+            if (!query) return otfToolResult({ ok: false, error: "query wajib diisi" })
+            const limit = typeof input?.limit === "number" && Number.isFinite(input.limit) ? Math.floor(input.limit) : 10
+            const got = searchStoredOutputs(sid, query, limit)
+            return otfToolResult({ ok: true, sessionID: sid, query, ...got })
           },
         })
       })

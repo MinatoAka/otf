@@ -312,6 +312,76 @@ describe("wiring plugin V2 (mock ctx)", () => {
     assert.equal(miss.ok, false)
   })
 
+  test("otf_search: keyword menemukan baris tengah yang tidak masuk konteks, hanya cuplikan pendek yang kembali", async () => {
+    const hooks = await loadPlugin({}, new Map<string, unknown>())
+    const tools = (hooks as any).__tools as Map<string, any>
+    assert.equal(typeof tools.get("otf_search")?.execute, "function")
+
+    const SES = `ses-search-${Date.now().toString(36)}`
+    const lines = Array.from({ length: 300 }, (_, i) => `baris-${i + 1}`)
+    lines[149] = "target tengah NEEDLE-XYZ unik"
+    const raw = lines.join("\n")
+    await hooks["execute.before"]({ tool: "shell", id: "srch1", sessionID: SES, input: { command: "seq 1 300" } })
+    const event: any = {
+      tool: "shell",
+      id: "srch1",
+      sessionID: SES,
+      input: { command: "seq 1 300" },
+      status: "completed",
+      result: { output: raw, metadata: {} },
+    }
+    await hooks["execute.after"](event)
+    const refId = /\[otf-ref:([^\]]+)\]/.exec(event.result.output)?.[1]
+    assert.ok(refId)
+    // Baris tengah memang tidak ada di output terkompresi...
+    assert.doesNotMatch(event.result.output, /NEEDLE-XYZ/)
+
+    // ...tetapi ketemu lewat pencarian (case-insensitive).
+    const res = await tools.get("otf_search").execute({ query: "needle-xyz", sessionID: SES }, {})
+    const found = typeof res.content === "string" ? JSON.parse(res.content) : res.output
+    assert.equal(found.ok, true, JSON.stringify(found))
+    assert.equal(found.matches.length, 1)
+    assert.equal(found.matches[0].id, refId)
+    assert.equal(found.matches[0].line, 150)
+    assert.match(found.matches[0].text, /NEEDLE-XYZ/)
+    assert.ok(found.matches[0].text.length <= 300)
+    assert.equal(found.truncated, false)
+
+    // Query kosong ditolak jujur; query tak ketemu sukses dengan match kosong.
+    const emptyRes = await tools.get("otf_search").execute({ query: "  ", sessionID: SES }, {})
+    const empty = typeof emptyRes.content === "string" ? JSON.parse(emptyRes.content) : emptyRes.output
+    assert.equal(empty.ok, false)
+    const missRes = await tools.get("otf_search").execute({ query: "tidak-ada-xyz", sessionID: SES }, {})
+    const miss = typeof missRes.content === "string" ? JSON.parse(missRes.content) : missRes.output
+    assert.equal(miss.ok, true)
+    assert.deepEqual(miss.matches, [])
+  })
+
+  test("otf_search: limit dihormati dan pencarian terisolasi per sesi", async () => {
+    const hooks = await loadPlugin({}, new Map<string, unknown>())
+    const tools = (hooks as any).__tools as Map<string, any>
+    const compress = async (id: string, sessionID: string, tag: string) => {
+      const raw = Array.from({ length: 300 }, (_, i) => `${tag}-matcha-${i + 1}`).join("\n")
+      await hooks["execute.before"]({ tool: "shell", id, sessionID, input: { command: "seq 1 300" } })
+      const event: any = { tool: "shell", id, sessionID, input: { command: "seq 1 300" }, status: "completed", result: { output: raw, metadata: {} } }
+      await hooks["execute.after"](event)
+      return /\[otf-ref:([^\]]+)\]/.exec(event.result.output)?.[1]
+    }
+    const SES_A = `ses-s-a-${Date.now().toString(36)}`
+    const SES_B = `ses-s-b-${Date.now().toString(36)}`
+    const refA = await compress("srch-a", SES_A, "alpha")
+    const refB = await compress("srch-b", SES_B, "beta")
+    assert.ok(refA && refB && refA !== refB)
+
+    const res = await tools.get("otf_search").execute({ query: "MATCHA", sessionID: SES_A, limit: 2 }, {})
+    const found = typeof res.content === "string" ? JSON.parse(res.content) : res.output
+    assert.equal(found.ok, true, JSON.stringify(found))
+    assert.equal(found.matches.length, 2)
+    assert.deepEqual(found.matches.map((m: any) => m.line), [1, 2])
+    assert.ok(found.matches.every((m: any) => m.id === refA), "tidak boleh ada match dari sesi lain")
+    assert.equal(found.truncated, true)
+  })
+
   test("jalur historis (context): hasil lama tanpa penanda ditekan, yang terakhir & yang sudah terkompresi tidak disentuh", async () => {
     const hooks = await loadPlugin({}, new Map<string, unknown>())
     assert.equal(typeof hooks["context"], "function")

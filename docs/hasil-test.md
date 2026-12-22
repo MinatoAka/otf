@@ -401,3 +401,20 @@ Temuan live per sesi: sesi ChronosPrem outputnya terkompresi nyata
   persis sebelum fix (`ses-b` hilang: `0 !== 1`) dan hijau sesudah.
 - Suite: tests 74, pass 74, fail 0 (duration_ms 4722.979269);
   typecheck bersih.
+
+### v0.10.0 — otf_search: pencarian keyword di output penuh lokal (2026-12-23)
+
+- **Baru `otf_search {query, sessionID?, limit?}`**: substring
+  case-insensitive atas file output penuh tersimpan milik sesi itu
+  (100 file terbaru, anggaran baca 8 MB, maks 20 match). Yang
+  kembali hanya id ref + nomor baris + cuplikan ≤300 char per
+  match, plus `scannedFiles`/`truncated` yang jujur; isi penuh
+  tetap hanya lewat `otf_fetch` eksplisit. Query kosong ditolak
+  (`ok:false`), tak ketemu sukses dengan match kosong.
+- Test baru membuktikan: baris tengah yang tidak masuk konteks
+  terkompresi ketemu via pencarian dengan ref yang benar, limit
+  dihormati (flag `truncated` menyala), dan hasil sesi lain tidak
+  bocor. Nama sesi unik per run supaya antar-run tidak saling
+  mencemari (full-store ditulis ke disk nyata).
+- Suite: tests 76, pass 76, fail 0 (duration_ms 6844.792341);
+  typecheck bersih.

@@ -16,6 +16,9 @@ const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000
 const MAX_STORE_BYTES = 8 * 1024 * 1024
 const MAX_FETCH_LINES = 200
 const MAX_FETCH_CHARS = 16_000
+const MAX_SEARCH_MATCHES = 20
+const MAX_SEARCH_BYTES = 8 * 1024 * 1024
+const MAX_SNIPPET_CHARS = 300
 
 export interface StoredOutputInfo {
   id: string
@@ -132,6 +135,62 @@ export function fetchWindow(sessionID: string, id: string, fromLine: number, cou
     truncated,
     text: slice,
   }
+}
+
+export interface SearchMatch {
+  id: string
+  line: number
+  text: string
+}
+
+export interface SearchStored {
+  matches: SearchMatch[]
+  scannedFiles: number
+  truncated: boolean
+}
+
+// Pencarian keyword (substring, case-insensitive) atas output penuh
+// tersimpan sesi ini — padanan lokal `search_context`: yang kembali
+// hanya id ref + nomor baris + cuplikan pendek per match, bukan isi
+// file. Terbatas: 100 file terbaru, anggaran baca 8 MB per pencarian,
+// maks MAX_SEARCH_MATCHES match; `truncated` jujur bila berhenti
+// karena batas, bukan karena pencarian selesai.
+export function searchStoredOutputs(sessionID: string, query: string, limit = 10): SearchStored {
+  const want = Math.max(1, Math.min(Math.floor(limit) || 10, MAX_SEARCH_MATCHES))
+  const needle = query.trim().toLowerCase()
+  const out: SearchStored = { matches: [], scannedFiles: 0, truncated: false }
+  if (!needle) return out
+  const sid = safeSegment(sessionID || "__default__")
+  const dir = path.join(otfToolOutputDir(), sid)
+  const files = listSessionFiles(dir).sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, MAX_FILES_PER_SESSION)
+  let bytesRead = 0
+  for (const f of files) {
+    if (out.matches.length >= want || bytesRead + f.size > MAX_SEARCH_BYTES) {
+      out.truncated = true
+      break
+    }
+    let text: string
+    try {
+      text = fs.readFileSync(f.abs, "utf8")
+    } catch {
+      continue
+    }
+    out.scannedFiles++
+    bytesRead += f.size
+    const id = path.basename(f.abs, ".txt")
+    const lines = text.split("\n")
+    for (let i = 0; i < lines.length; i++) {
+      const at = lines[i].toLowerCase().indexOf(needle)
+      if (at < 0) continue
+      const start = Math.max(0, Math.min(at - 100, lines[i].length - MAX_SNIPPET_CHARS))
+      out.matches.push({ id, line: i + 1, text: lines[i].slice(start, start + MAX_SNIPPET_CHARS).trim() })
+      if (out.matches.length >= want) {
+        out.truncated = true
+        return out
+      }
+    }
+  }
+  return out
 }
 
 export function listStoredOutputs(sessionID: string, limit = 20): Array<{ id: string; bytes: number; lines: number; mtime: string }> {
