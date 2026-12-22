@@ -25,6 +25,15 @@ async function loadPlugin(options: Record<string, unknown> = {}, storageData = n
         hooks[name] = cb
         return { dispose: async () => {} }
       },
+      transform: async (cb: any) => {
+        const tools = new Map<string, any>()
+        cb({
+          add: (def: any) => tools.set(def.name, def),
+          namespace: (_n: any) => {},
+        })
+        ;(hooks as any).__tools = tools
+        return { dispose: async () => {} }
+      },
     },
     session: {
       hook: async (name: string, cb: (event: any) => Promise<void> | void) => {
@@ -231,6 +240,55 @@ describe("wiring plugin V2 (mock ctx)", () => {
     const windowed = await rpc.handlers!.stats({ sessionID: "ses-jendela" })
     assert.equal(windowed.compressed, 0)
     assert.deepEqual(windowed.sessionID, "ses-jendela")
+  })
+
+  test("otf-ref + otf_fetch: pointer di footer, jendela eksplisit saja yang masuk, tak ada kebocoran otomatis", async () => {
+    const hooks = await loadPlugin({}, new Map<string, unknown>())
+    const tools = (hooks as any).__tools as Map<string, any>
+    assert.equal(typeof tools.get("otf_fetch")?.execute, "function")
+    assert.equal(typeof tools.get("otf_resume")?.execute, "function")
+
+    const raw = Array.from({ length: 300 }, (_, i) => `baris-${i + 1}`).join("\n")
+    await hooks["execute.before"]({ tool: "shell", id: "ref1", sessionID: "ses-ref", input: { command: "seq 1 300" } })
+    const event: any = {
+      tool: "shell",
+      id: "ref1",
+      sessionID: "ses-ref",
+      input: { command: "seq 1 300" },
+      status: "completed",
+      result: { output: raw, metadata: {} },
+    }
+    await hooks["execute.after"](event)
+    const out: string = event.result.output
+    // Footer memuat pointer satu baris, bukan isi penuh.
+    const m = /\[otf-ref:([^\]]+)\]/.exec(out)
+    assert.ok(m, "footer harus memuat [otf-ref:<id>]")
+    const refId = m[1]
+    assert.ok(out.length < raw.length, "output terkompresi tetap jauh lebih kecil dari aslinya")
+    // Baris tengah yang dibuang TIDAK ikut di output terkompresi.
+    assert.doesNotMatch(out, /\nbaris-150\n/)
+
+    // Resume: listing saja, state block di bawah 2.048 char.
+    const resumeRes = await tools.get("otf_resume").execute({ sessionID: "ses-ref" }, {})
+    const resume = typeof resumeRes.content === "string" ? JSON.parse(resumeRes.content) : resumeRes.output
+    assert.equal(resume.ok, true)
+    assert.ok(resume.entries.some((e: any) => e.id === refId))
+    assert.ok(resume.stateBlock.length <= 2048)
+
+    // Fetch jendela eksplisit: hanya baris yang diminta.
+    const fetchRes = await tools.get("otf_fetch").execute({ id: refId, sessionID: "ses-ref", fromLine: 148, count: 5 }, {})
+    const fetched = typeof fetchRes.content === "string" ? JSON.parse(fetchRes.content) : fetchRes.output
+    assert.equal(fetched.ok, true, JSON.stringify(fetched))
+    assert.equal(fetched.fromLine, 148)
+    assert.equal(fetched.toLine, 152)
+    assert.equal(fetched.totalLines, 300)
+    assert.match(fetched.text, /baris-150/)
+    assert.doesNotMatch(fetched.text, /baris-200/)
+
+    // Id tak dikenal -> error jujur, bukan string kosong yang tampak sukses.
+    const missRes = await tools.get("otf_fetch").execute({ id: "tidak-ada-123", sessionID: "ses-ref" }, {})
+    const miss = typeof missRes.content === "string" ? JSON.parse(missRes.content) : missRes.output
+    assert.equal(miss.ok, false)
   })
 
   test("bentuk content string juga diproses", async () => {

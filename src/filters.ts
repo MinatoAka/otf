@@ -16,6 +16,7 @@ export interface RawOptions {
   headLines?: unknown
   tailLines?: unknown
   tools?: unknown
+  keepFullOutput?: unknown
 }
 
 export interface ResolvedOptions {
@@ -29,6 +30,8 @@ export interface ResolvedOptions {
   headLines: number
   tailLines: number
   tools: string[]
+  /** Simpan output penuh hasil kompresi ke file lokal + cantumkan pointer `otf-ref:` di footer. Default true; set false untuk perilaku lama tanpa pointer. */
+  keepFullOutput: boolean
 }
 
 export interface CompressResult {
@@ -229,6 +232,7 @@ export function resolveOptions(input?: Record<string, unknown> | null): Resolved
     headLines: num(o.headLines, 60, 1),
     tailLines: num(o.tailLines, 40, 1),
     tools: tools.length > 0 ? tools : ["shell", "bash"],
+    keepFullOutput: o.keepFullOutput !== false,
   }
 }
 

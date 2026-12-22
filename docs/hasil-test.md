@@ -339,3 +339,21 @@ hidup karena payload event `updated`, bukan karena RPC.
   start); sesudah pernah tersambung, kegagalan tidak dijadwalkan
   ulang — pemicu berikutnya yang mencoba lagi.
 - Suite: tests 70, pass 70, fail 0; typecheck bersih.
+
+### v0.8.0 — pointer otf-ref + otf_fetch/otf_resume (tanpa kebocoran) (2026-12-22)
+
+- Output penuh hasil kompresi kini disimpan lokal sebagai file teks
+  (`tool-output/otf/<sessionID>/<id>.txt`, prune 100 file/30 hari per
+  sesi) dan footer hasil menyertakan pointer satu baris
+  `[otf-ref:<id>]`. Isi penuh **tidak pernah** didorong ke konteks
+  otomatis — hanya satu baris pointer (id + jumlah baris).
+- Tool baru `otf_fetch {id, fromLine, count}` mengembalikan satu
+  jendela baris yang diminta eksplisit (maks. 200 baris / 16K char),
+  dan `otf_resume` mendaftar isi tersimpan sesi dengan state-block
+  ≤2.048 char. Opsi `keepFullOutput: false` mematikan penyimpanan
+  dan pointer (perilaku lama).
+- Test baru membuktikan: pointer ada di footer, baris tengah yang
+  dibuang tidak ikut di output terkompresi, fetch hanya
+  mengembalikan jendela yang diminta, dan id tak dikenal gagal jujur.
+- Suite: tests 71, pass 71, fail 0 (duration_ms 5990.362289);
+  typecheck bersih.

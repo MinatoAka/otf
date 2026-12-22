@@ -14,6 +14,7 @@ import {
   type SessionDedupeCache,
 } from "./filters.ts"
 import { OtfRpc, type OtfStats } from "./rpc.ts"
+import { fetchWindow, listStoredOutputs, storeFullOutput } from "./full-store.ts"
 
 // OTF (OpenCode Token Filter): plugin yang memangkas output terlalu panjang sebelum masuk konteks LLM.
 // Implementasi native TypeScript: tidak ada binary eksternal dan tidak ada
@@ -313,6 +314,21 @@ export default {
           res = dedupe(event.sessionID, command, text, res)
           if (!res.changed) return
 
+          // Simpan output penuh SEBELUM kompresi untuk ditarik ulang
+          // eksplisit via otf_fetch — tidak pernah didorong ke konteks
+          // otomatis. Pointer-nya ditempel di footer hasil (1 baris).
+          let refId: string | undefined
+          let refLines: number | undefined
+          if (options.keepFullOutput) {
+            try {
+              const stored = storeFullOutput(sid, text)
+              if (stored) {
+                refId = stored.id
+                refLines = stored.lines
+              }
+            } catch {}
+          }
+
           const bucket = bucketFor(sid)
           lastBucketId = sid
           bucket.compressed++
@@ -323,7 +339,10 @@ export default {
           persistStats()
           notifyStats(bucket)
 
-          const next = withResultText(event.result, res.output)
+          const withRef = refId
+            ? `${res.output}\n[otf-ref:${refId}] output penuh ${refLines ?? res.beforeLines} baris tersimpan lokal — ambil jendela barisnya dengan otf_fetch {id:"${refId}", fromLine} bila perlu`
+            : res.output
+          const next = withResultText(event.result, withRef)
           const prevMeta =
             event.result && typeof event.result === "object" && "metadata" in event.result
               ? ((event.result as { metadata?: Record<string, unknown> }).metadata ?? {})
@@ -337,6 +356,7 @@ export default {
               savedPercent: res.savedPercent,
               beforeTokens: res.beforeTokens,
               afterTokens: res.afterTokens,
+              ...(refId ? { refId, refLines: refLines ?? res.beforeLines } : {}),
             },
           }
           event.result = next as typeof event.result
@@ -345,6 +365,69 @@ export default {
           commandsByCall.delete(String(event.id))
           console.error("[otf] kompresi dilewati karena error:", err)
         }
+      })
+
+      // Tool pengambilan-ulang: HANYA mengembalikan jendela baris yang
+      // diminta eksplisit. Tanpa panggilan ini, output penuh tidak
+      // pernah masuk konteks — hemat token OTF tidak bocor.
+      const otfToolResult = (payload: Record<string, unknown>) => ({
+        output: payload,
+        content: JSON.stringify(payload),
+      })
+      if (typeof ctx.tool?.transform !== "function") {
+        console.error("[otf] ctx.tool.transform tidak tersedia — otf_fetch/otf_resume tidak didaftarkan (kompresi tetap jalan)")
+        return
+      }
+      await ctx.tool.transform((editor: any) => {
+        editor.add({
+          name: "otf_fetch",
+          description:
+            "Fetch one window (fromLine, count up to 200 lines / 16K chars) of a full tool output previously compressed by OTF and stored locally under an otf-ref:<id> pointer. Use only when you need that specific slice; omit sessionID for the most recent session.",
+          input: {
+            type: "object",
+            properties: {
+              id: { type: "string", description: "Ref id from [otf-ref:<id>] in a compressed footer (or otf_resume listing)" },
+              fromLine: { type: "integer", minimum: 1, description: "First line to return, 1-based (default 1)" },
+              count: { type: "integer", minimum: 1, maximum: 200, description: "Lines to return (default 50)" },
+              sessionID: { type: "string", description: "Owning session (default: most recent active session)" },
+            },
+            required: ["id"],
+            additionalProperties: false,
+          },
+          options: { namespace: "otf" },
+          execute: async (input: any) => {
+            const sid = typeof input?.sessionID === "string" && input.sessionID ? input.sessionID : lastSessionId
+            const id = typeof input?.id === "string" ? input.id.trim() : ""
+            if (!id) return otfToolResult({ ok: false, error: "id wajib diisi (dari [otf-ref:<id>])" })
+            const fromLine = typeof input?.fromLine === "number" && Number.isFinite(input.fromLine) ? Math.floor(input.fromLine) : 1
+            const count = typeof input?.count === "number" && Number.isFinite(input.count) ? Math.floor(input.count) : 50
+            const got = fetchWindow(sid, id, fromLine, count)
+            if ("error" in got) return otfToolResult({ ok: false, id, error: got.error })
+            return otfToolResult({ ok: true, ...got })
+          },
+        })
+        editor.add({
+          name: "otf_resume",
+          description:
+            "List locally stored full outputs for this session (id, bytes, lines, saved time) plus a compact state block under 2,048 chars. Nothing is pushed into context beyond this listing — use otf_fetch windows for content.",
+          input: {
+            type: "object",
+            properties: {
+              sessionID: { type: "string", description: "Owning session (default: most recent active session)" },
+              limit: { type: "integer", minimum: 1, maximum: 100, description: "Max entries to list (default 20)" },
+            },
+            additionalProperties: false,
+          },
+          options: { namespace: "otf" },
+          execute: async (input: any) => {
+            const sid = typeof input?.sessionID === "string" && input.sessionID ? input.sessionID : lastSessionId
+            const limit = typeof input?.limit === "number" && Number.isFinite(input.limit) ? Math.floor(input.limit) : 20
+            const entries = listStoredOutputs(sid, limit)
+            const lines = entries.map((e) => `${e.id} (${e.bytes} B, ${e.lines} baris, ${e.mtime})`)
+            const stateBlock = [`<otf_state session="${sid}" stored="${entries.length}">`, ...lines.slice(0, 20)].join("\n").slice(0, 2048)
+            return otfToolResult({ ok: true, sessionID: sid, stored: entries.length, entries, stateBlock })
+          },
+        })
       })
     },
   }),
