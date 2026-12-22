@@ -380,3 +380,24 @@ tepat sebelum request), tanpa mengarang API.
   tidak berubah.
 - Suite: tests 73, pass 73, fail 0 (duration_ms 6459.781508);
   typecheck bersih.
+
+### v0.9.1 — persist statistik merge-before-persist (2026-12-22)
+
+Temuan live per sesi: sesi ChronosPrem outputnya terkompresi nyata
+(48 kandidat shell terkompresi sesudah reset 19:55, 93 file
+`otf-ref` tertulis 22:27–22:52) tetapi bucket statistiknya 0 dan
+`updatedAt` macet di 21 Des — footer sesi itu membaca angka kosong.
+
+- **Akar**: `persistStats` menulis seluruh map dari snapshot
+  in-memory tiap closure `setup()`. Snapshot sesi lain yang basi
+  menimpa bucket yang baru ditulis closure/proses lain.
+- **Fix**: merge-before-persist — baca KV terbaru, pilih bucket
+  per sesi berdasar `(windowStartAt, updatedAt, compressed)`
+  (jendela lebih baru = reset harian lebih baru), perbarui memori,
+  baru tulis gabungan; rantai promise module-level menserialkan
+  persist antar-closure. Antar-proses jendela balapan baca-tulis
+  menyusut jadi sesaat (storage SDK tidak menyediakan CAS).
+- Test baru `persist dua setup bersamaan` mereproduksi bug ini
+  persis sebelum fix (`ses-b` hilang: `0 !== 1`) dan hijau sesudah.
+- Suite: tests 74, pass 74, fail 0 (duration_ms 4722.979269);
+  typecheck bersih.

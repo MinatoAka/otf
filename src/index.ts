@@ -23,6 +23,10 @@ import { fetchWindow, listStoredOutputs, storeFullOutput } from "./full-store.ts
 
 const commandsByCall = new Map<string, string>()
 
+// Rantai persist statistik module-level: menserialkan tulis antar
+// closure setup() dalam satu proses (setup bisa berjalan per sesi).
+let statsPersistChain: Promise<void> = Promise.resolve()
+
 function remember(id: unknown, command: string) {
   if (!command) return
   commandsByCall.set(String(id), command)
@@ -203,12 +207,43 @@ export default {
         }
         if (best) lastSessionId = best
       } catch {}
+      // Merge-before-persist: menulis snapshot in-memory mentah-mentah
+      // menimpa bucket sesi lain yang ditulis closure/proses lain
+      // (teramati live: bucket ChronosPrem kembali 0 selagi outputnya
+      // terkompresi). Baca KV terbaru, pilih yang lebih baru per sesi
+      // ((windowStartAt, updatedAt, compressed) — jendela lebih baru
+      // berarti reset harian yang lebih baru), perbarui memori,
+      // baru tulis gabungannya. Antar-proses jendela balapan
+      // baca-tulis menyusut jadi sesaat — storage SDK tidak punya CAS.
       const persistStats = () => {
-        try {
-          pruneBuckets()
-          const p = (ctx as any).storage?.set?.("statsBySession", Object.fromEntries(buckets))
-          if (p && typeof p.catch === "function") p.catch(() => {})
-        } catch {}
+        statsPersistChain = statsPersistChain.then(async () => {
+          try {
+            const fresh = (await (ctx as any).storage?.get?.("statsBySession")) as Record<string, any> | undefined
+            if (fresh && typeof fresh === "object") {
+              for (const [sid, v] of Object.entries(fresh)) {
+                if (!v || typeof v !== "object") continue
+                const incoming: StatsBucket = {
+                  compressed: Number.isFinite(v.compressed) ? Number(v.compressed) : 0,
+                  beforeChars: Number.isFinite(v.beforeChars) ? Number(v.beforeChars) : 0,
+                  afterChars: Number.isFinite(v.afterChars) ? Number(v.afterChars) : 0,
+                  lastReason: typeof v.lastReason === "string" ? v.lastReason : "",
+                  updatedAt: Number.isFinite(v.updatedAt) ? Number(v.updatedAt) : 0,
+                  windowStartAt: Number.isFinite(v.windowStartAt) ? Number(v.windowStartAt) : 0,
+                }
+                const mine = buckets.get(sid)
+                const newer =
+                  !mine ||
+                  incoming.windowStartAt > mine.windowStartAt ||
+                  (incoming.windowStartAt === mine.windowStartAt &&
+                    (incoming.updatedAt > mine.updatedAt ||
+                      (incoming.updatedAt === mine.updatedAt && incoming.compressed > mine.compressed)))
+                if (newer) buckets.set(sid, incoming)
+              }
+            }
+            pruneBuckets()
+            await (ctx as any).storage?.set?.("statsBySession", Object.fromEntries(buckets))
+          } catch {}
+        })
       }
       // Persistensikan hasil normalisasi saat muat (jangkar/reset harian)
       // supaya storage tidak menyimpan bentuk bucket lama selamanya.

@@ -167,6 +167,27 @@ describe("wiring plugin V2 (mock ctx)", () => {
     assert.equal(last.sessionID, "ses-a")
   })
 
+  test("persist dua setup bersamaan: bucket sesi lain tidak tertimpa snapshot basi", async () => {
+    const storageData = new Map<string, unknown>()
+    const first = await loadPlugin({}, storageData)
+    const second = await loadPlugin({}, storageData)
+    const compress = async (hooks: any, id: string, sessionID: string, tag: string) => {
+      const raw = Array.from({ length: 300 }, (_, i) => `${tag}-${i}`).join("\n")
+      await hooks["execute.before"]({ tool: "shell", id, sessionID, input: { command: "seq 1 300" } })
+      await hooks["execute.after"]({ tool: "shell", id, sessionID, input: { command: "seq 1 300" }, status: "completed", result: { output: raw } })
+    }
+    await compress(first, "m1", "ses-a", "a")
+    await compress(second, "m2", "ses-b", "b")
+    // Persist dari setup pertama (snapshot sebelum ses-b ada) tidak
+    // boleh menghapus bucket ses-b yang baru saja ditulis setup kedua.
+    await compress(first, "m3", "ses-a", "a2")
+    await new Promise((r) => setTimeout(r, 10))
+    const third = await loadPlugin({}, storageData)
+    const rpc = (third as any).__rpc as { handlers?: Record<string, (input: any) => Promise<any>> }
+    assert.equal((await rpc.handlers!.stats({ sessionID: "ses-a" })).compressed, 2)
+    assert.equal((await rpc.handlers!.stats({ sessionID: "ses-b" })).compressed, 1)
+  })
+
   test("statistik per sesi: bucket lama di-prune saat muat; migrasi format kumulatif lama", async () => {
     const now = Date.now()
     const storageData = new Map<string, unknown>([
