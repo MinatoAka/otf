@@ -30,7 +30,8 @@ binary eksternal, dan bila kompresi gagal output asli diteruskan
 | Git (`status`, `log`, `diff`, `--stat`) | Status jadi ringkasan per kategori, log dipotong per commit, konteks diff tak berubah disembunyikan per hunk, daftar file `--stat` diringkas dengan hitungan + baris ringkasan. |
 | Build (`cargo/go/npm/make/tsc`) + `go vet` | Baris progress massal dibuang (warning/error utuh); diagnostik vet dikelompokkan per file dan didedupe. |
 | GitHub Actions (command mengandung `github-actions`) | Baris progres CI massal (Downloading/Installing/Fetching/…) dibuang; annotation `::error`/`::warning`/`::fatal` dan baris hasil dipertahankan utuh. |
-| Traceback Python, listing, JSON | Traceback → 3 frame terakhir + exception; listing panjang → grup per direktori; JSON valid → minify lossless. |
+| Traceback Python, listing, JSON | Traceback → 3 frame terakhir + exception; listing panjang → grup per direktori; JSON valid → minify lossless, JSON besar yang tak hemat → deskripsi bentuk (kolom+tipe, jumlah baris/bentuk, 2 sampel) bukan head+tail. |
+| Jalur historis | Tool-result lama di riwayat yang belum terkompresi ditekan lagi lewat hook `context` tepat sebelum request (idempotent, hasil terakhir tidak disentuh). |
 | Generik (output lain yang panjang) | ANSI/CR dibersihkan, duplikat berurutan, warning yang sama persis, dan baris log identik yang tersebar (≥5×, baris kurung tidak disentuh) di-`×N`-kan, baris raksasa dipotong, lalu head+tail dengan penyelamatan baris error di mode mana pun. |
 | Dedupe sesi | Output yang persis sama pada panggilan berikutnya dalam sesi yang sama diganti penanda sidik pendek (cache dibersihkan saat compaction). |
 | Statistik per sesi | Angka footer dan perintah `/otf` dihitung per `sessionID` (tanpa parameter: sesi terakhir yang aktif) dan dipersistensikan ke storage plugin; counter auto-reset tiap 24 jam dan bucket sesi lama di-prune otomatis (maks. 100 sesi / umur 30 hari) sehingga total tidak menumpuk selamanya. |
@@ -69,7 +70,7 @@ otf/
 │   ├── filters.ts             Semua kompresi murni: klasifikasi per-segment, format khusus, generik, grep/glob, JSON, token
 │   ├── rpc.ts                 Kontrak RPC statistik sesi untuk TUI part
 │   └── tui.tsx                Penanda footer, toast, dan perintah /otf
-├── test/                      71 test: filters.test.ts + plugin.test.ts (mock ctx V2/V1)
+├── test/                      73 test: filters.test.ts + plugin.test.ts (mock ctx V2/V1)
 ├── install.sh                 Installer curl | sh
 ├── package.json
 └── README.md                  File ini

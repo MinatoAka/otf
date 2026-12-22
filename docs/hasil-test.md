@@ -357,3 +357,26 @@ hidup karena payload event `updated`, bukan karena RPC.
   mengembalikan jendela yang diminta, dan id tak dikenal gagal jujur.
 - Suite: tests 71, pass 71, fail 0 (duration_ms 5990.362289);
   typecheck bersih.
+
+### v0.9.0 — jalur historis (context) + json-shape (2026-12-22)
+
+Catatan API jujur: hook `experimental.chat.messages.transform`
+tidak ada di SDK 2.6.4 yang terpasang (0 kemunculan di seluruh
+`.d.ts`), jadi jalur kedua diimplementasikan lewat hook `context`
+yang memang ada — semantiknya sama (tekan tool-result historis
+tepat sebelum request), tanpa mengarang API.
+
+- **Jalur historis (`context`)**: tool-result lama di riwayat yang
+  belum terkompresi (tanpa penanda `[otf`), cocok `matchTool`,
+  lewat ambang kandidat, dan bukan hasil terakhir ditekan dengan
+  kompresor yang sama + pointer `otf-ref`. Idempotent; `read` tetap
+  blokir keras; kegagalan di jalur ini tidak menggagalkan request.
+  Test membuktikan kelimanya: historis terkompresi, sudah-berpenanda
+  utuh, `read` utuh, pendek utuh, hasil terakhir utuh.
+- **json-shape**: JSON array/objek besar yang tidak hemat di-minify
+  kini diringkas jadi deskripsi bentuk (kolom + tipe, jumlah baris,
+  bentuk unik, 2 sampel) — bukan head+tail yang membuat model tidak
+  bisa membedakan 500 record dari 5. Array <20 baris dan skalar
+  tidak berubah.
+- Suite: tests 73, pass 73, fail 0 (duration_ms 6459.781508);
+  typecheck bersih.

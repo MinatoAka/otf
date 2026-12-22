@@ -99,7 +99,7 @@ Diatur lewat opsi `mode` (default `"safe"`; nilai lain selain
   | `go vet` | Diagnostik dikelompokkan dengan header jumlah per file; baris yang persis sama didedupe (`×N`). |
   | traceback Python | Frame diringkas: hanya 3 frame terakhir + baris exception dipertahankan. |
   | listing (`find`, `tree`, `ls`) | Path panjang dikelompokkan per direktori (jumlah + contoh nama). |
-  | JSON (output generik) | Dokumen JSON valid di-minify whitespace-nya secara lossless sebelum pemotongan generik. |
+  | JSON (output generik) | Dokumen JSON valid di-minify whitespace-nya secara lossless sebelum pemotongan generik; JSON besar yang tetap besar sesudah minify diringkas jadi deskripsi bentuk. |
 
 - **Pembersihan generik selalu berlaku** untuk output kandidat
   (≥ `minLines` baris **atau** ≥ `minBytes` byte): ANSI dibuang, `\r`

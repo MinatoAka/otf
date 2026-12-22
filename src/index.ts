@@ -282,6 +282,138 @@ export default {
           enabled: dedupeEnabled,
         })
 
+      // Jalur kedua (jaring pengaman historis): SDK 2.6.4 tidak punya
+      // `messages.transform`, jadi dipakai hook `context` yang ada.
+      // Tool-result lama di riwayat yang belum terkompresi (tanpa
+      // penanda `[otf`) ditekan tepat sebelum request berikutnya —
+      // menutup output penuh yang tercatat SEBELUM plugin terpasang
+      // atau sebelum jalur execute.after sempat menyentuhnya.
+      // Kontrak keras: hanya part teks murni, hanya tool yang cocok
+      // `matchTool`, hanya bila lewat ambang kandidat, hanya yang
+      // BUKAN hasil terakhir (hasil terbaru adalah wilayah
+      // execute.after), dan idempotent (yang sudah punya `[otf`
+      // dilewati). Kegagalan di sini tidak menggagalkan request.
+      const compressHistoricalToolResults = (messages: unknown, sid: string): void => {
+        if (!Array.isArray(messages)) return
+        type Part = { type?: unknown; name?: unknown; result?: any }
+        type Msg = { role?: unknown; content?: Part[] }
+        // Indeks tool-result TERAKHIR di riwayat: tidak disentuh.
+        let lastToolIdx = -1
+        let lastPartIdx = -1
+        for (let i = 0; i < messages.length; i++) {
+          const msg = messages[i] as Msg
+          if (msg?.role !== "tool" || !Array.isArray(msg.content)) continue
+          for (let j = 0; j < msg.content.length; j++) {
+            if (msg.content[j]?.type === "tool-result") {
+              lastToolIdx = i
+              lastPartIdx = j
+            }
+          }
+        }
+        for (let i = 0; i < messages.length; i++) {
+          const msg = messages[i] as Msg
+          if (msg?.role !== "tool" || !Array.isArray(msg.content)) continue
+          for (let j = 0; j < msg.content.length; j++) {
+            if (i === lastToolIdx && j === lastPartIdx) continue
+            const part = msg.content[j] as Part
+            if (part?.type !== "tool-result") continue
+            const tool = typeof part.name === "string" ? part.name : ""
+            if (!tool || !matchTool(tool, options.tools)) continue
+            const result = part.result as { type?: unknown; value?: unknown } | undefined
+            if (!result || result.type === "error") continue
+            let text: string | undefined
+            let setText: ((next: string) => void) | undefined
+            if (result.type === "text" && typeof result.value === "string") {
+              text = result.value
+              setText = (next: string) => {
+                part.result = { ...(result as object), value: next }
+              }
+            } else if (result.type === "json") {
+              // Nilai JSON dari host: serialisasikan hanya untuk
+              // mengukur/mengompresi; hasil tetap JSON, bukan teks.
+              try {
+                const serialized = JSON.stringify(result.value)
+                if (typeof serialized === "string") {
+                  text = serialized
+                  setText = (next: string) => {
+                    try {
+                      part.result = { ...(result as object), value: JSON.parse(next) }
+                    } catch {}
+                  }
+                }
+              } catch {}
+            } else if (result.type === "content" && Array.isArray(result.value)) {
+              const parts = result.value as Array<{ type?: unknown; text?: unknown }>
+              const texts = parts.filter(
+                (p): p is { type: "text"; text: string } => p?.type === "text" && typeof p.text === "string",
+              )
+              if (texts.length > 0 && texts.length === parts.length) {
+                text = texts.map((p) => p.text).join("\n")
+                setText = (next: string) => {
+                  part.result = {
+                    ...(result as object),
+                    value: [{ type: "text", text: next }],
+                  }
+                }
+              }
+            }
+            if (text === undefined || !setText) continue
+            if (text.includes("[otf")) continue
+            const lineCount = text.split("\n").length
+            const isCandidate = lineCount >= options.minLines || text.length >= options.minBytes
+            if (!isCandidate) continue
+            try {
+              let res =
+                tool === "grep"
+                  ? compressGrepOutput(text, ctx.options as Record<string, unknown>)
+                  : tool === "glob"
+                    ? compressGlobOutput(text, ctx.options as Record<string, unknown>)
+                    : isSoftTool(tool)
+                      ? compressShellOutput(tool, text, softOptions(ctx.options as Record<string, unknown>), "completed")
+                      : compressShellOutput(tool, text, ctx.options as Record<string, unknown>, "completed")
+              res = dedupe(sid, tool, text, res)
+              if (!res.changed) continue
+              let refId: string | undefined
+              let refLines: number | undefined
+              if (options.keepFullOutput) {
+                try {
+                  const stored = storeFullOutput(sid, text)
+                  if (stored) {
+                    refId = stored.id
+                    refLines = stored.lines
+                  }
+                } catch {}
+              }
+              const withRef = refId
+                ? `${res.output}\n[otf-ref:${refId}] output penuh ${refLines ?? res.beforeLines} baris tersimpan lokal — ambil jendela barisnya dengan otf_fetch {id:"${refId}", fromLine} bila perlu`
+                : res.output
+              setText(withRef)
+              const bucket = bucketFor(sid)
+              lastBucketId = sid
+              bucket.compressed++
+              bucket.beforeChars += res.beforeChars
+              bucket.afterChars += res.afterChars
+              bucket.lastReason = res.reason
+              bucket.updatedAt = Date.now()
+              persistStats()
+            } catch {}
+          }
+        }
+      }
+      if (typeof ctx.session?.hook === "function") {
+        try {
+          await ctx.session.hook("context", (event: any) => {
+            const sid = typeof event?.sessionID === "string" && event.sessionID ? event.sessionID : "__default__"
+            lastSessionId = sid
+            try {
+              compressHistoricalToolResults(event?.messages, sid)
+            } catch {}
+          })
+        } catch (err) {
+          console.error("[otf] pendaftaran hook context (jalur historis) dilewati:", err)
+        }
+      }
+
       await ctx.tool.hook("execute.before", (event) => {
         if (!matchTool(event.tool, options.tools)) return
         remember(event.id, extractCommand(event.input) || event.tool)

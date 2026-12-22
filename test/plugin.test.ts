@@ -291,6 +291,65 @@ describe("wiring plugin V2 (mock ctx)", () => {
     assert.equal(miss.ok, false)
   })
 
+  test("jalur historis (context): hasil lama tanpa penanda ditekan, yang terakhir & yang sudah terkompresi tidak disentuh", async () => {
+    const hooks = await loadPlugin({}, new Map<string, unknown>())
+    assert.equal(typeof hooks["context"], "function")
+    const big = Array.from({ length: 300 }, (_, i) => `hist-${i + 1}`).join("\n")
+    const already = Array.from({ length: 300 }, (_, i) => `sudah-${i + 1}`).join("\n") + "\n[otf] hemat 90% (x→y char, generic)"
+    const last = Array.from({ length: 300 }, (_, i) => `terakhir-${i + 1}`).join("\n")
+    const short = "pendek\n"
+    const toolMsg = (name: string, value: string) => ({
+      role: "tool",
+      content: [{ type: "tool-result", id: `id-${name}`, name, result: { type: "text", value } }],
+    })
+    const event: any = {
+      sessionID: "ses-hist",
+      messages: [
+        toolMsg("shell", big),
+        toolMsg("shell", already),
+        toolMsg("read", big),
+        toolMsg("shell", short),
+        toolMsg("shell", last),
+      ],
+    }
+    await hooks["context"](event)
+    const texts = event.messages.map((m: any) => m.content[0].result.value as string)
+    // Historis besar tanpa penanda: terkompresi + pointer.
+    assert.match(texts[0], /\[otf\] hemat/)
+    assert.match(texts[0], /\[otf-ref:/)
+    assert.doesNotMatch(texts[0], /\nhist-150\n/)
+    // Sudah ada penanda: utuh (idempotent).
+    assert.equal(texts[1], already)
+    // read: blokir keras, tidak pernah disentuh.
+    assert.equal(texts[2], big)
+    // Pendek: di bawah ambang, utuh.
+    assert.equal(texts[3], short)
+    // Hasil terakhir: wilayah execute.after, tidak disentuh jalur ini.
+    assert.equal(texts[4], last)
+
+    // Panggilan kedua: idempotent, teks historis tidak berubah lagi.
+    const afterFirst = texts[0]
+    await hooks["context"](event)
+    assert.equal(event.messages[0].content[0].result.value, afterFirst)
+  })
+
+  test("json-shape: JSON array besar yang tak hemat minify diringkas jadi bentuk, bukan head+tail", async () => {
+    const { describeJsonShape } = await import("../src/filters.ts")
+    const rows = Array.from({ length: 500 }, (_, i) => ({ id: i, name: `name-${i}`, price: i * 1.5, active: i % 2 === 0 }))
+    const text = JSON.stringify(rows)
+    const shape = describeJsonShape(text)
+    assert.ok(shape, "array 500 baris harus menghasilkan shape")
+    assert.equal(shape!.reason, "json-shape")
+    const joined = shape!.lines.join("\n")
+    assert.match(joined, /500 baris/)
+    assert.match(joined, /kolom: id:number, name:string, price:number, active:boolean/)
+    assert.match(joined, /sampel 1:/)
+    assert.ok(shape!.lines.join("\n").length < text.length * 0.1, "shape harus jauh lebih kecil dari aslinya")
+    // Array pendek / skalar: bukan shape.
+    assert.equal(describeJsonShape(JSON.stringify([{ a: 1 }])), null)
+    assert.equal(describeJsonShape("42"), null)
+  })
+
   test("bentuk content string juga diproses", async () => {
     const hooks = await loadPlugin()
     const raw = Array.from({ length: 300 }, (_, i) => `baris-${i}`).join("\n")

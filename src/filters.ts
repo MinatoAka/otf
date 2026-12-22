@@ -1016,6 +1016,63 @@ function compressJsonMinify(text: string): SpecificResult | null {
   }
 }
 
+/**
+ * Deskripsi bentuk JSON besar yang TIDAK hemat di-minify (tetap besar
+ * setelah whitespace dibuang): kolom + tipe, jumlah baris, jumlah
+ * bentuk baris unik, dan 2 sampel nyata. Ini menggantikan head+tail
+ * untuk JSON — head+tail membuat model tidak bisa membedakan 500
+ * record dari 5. Bentuk sederhana (skalar, array pendek) -> null,
+ * biarkan jalur biasa yang menangani.
+ */
+function jsonTypeOf(v: unknown): string {
+  if (v === null) return "null"
+  if (Array.isArray(v)) return "array"
+  return typeof v
+}
+
+function shapeSignature(v: unknown): string {
+  if (Array.isArray(v)) return `array<${v.map(jsonTypeOf).sort().join(",")}>`
+  if (v && typeof v === "object") return Object.keys(v as Record<string, unknown>).sort().join(",")
+  return jsonTypeOf(v)
+}
+
+export function describeJsonShape(text: string): SpecificResult | null {
+  const trimmed = text.trim()
+  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return null
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(trimmed)
+  } catch {
+    return null
+  }
+  const rows: unknown[] = Array.isArray(parsed) ? parsed : [parsed]
+  if (rows.length < 20) return null
+  const firstRow = rows[0]
+  if (!firstRow || typeof firstRow !== "object" || Array.isArray(firstRow)) return null
+  const keys = Object.keys(firstRow as Record<string, unknown>)
+  if (keys.length === 0) return null
+  const colTypes = new Map<string, Set<string>>()
+  const shapes = new Set<string>()
+  for (const row of rows.slice(0, 500)) {
+    shapes.add(shapeSignature(row))
+    if (row && typeof row === "object" && !Array.isArray(row)) {
+      for (const [k, v] of Object.entries(row as Record<string, unknown>)) {
+        if (!colTypes.has(k)) colTypes.set(k, new Set())
+        colTypes.get(k)!.add(jsonTypeOf(v))
+      }
+    }
+  }
+  const cols = keys.map((k) => `${k}:${[...(colTypes.get(k) ?? [])].sort().join("|")}`).join(", ")
+  const samples = rows.slice(0, 2).map((r) => JSON.stringify(r).slice(0, 300))
+  const lines = [
+    `[otf-json] ${rows.length} baris, ${shapes.size} bentuk unik`,
+    `kolom: ${cols}`,
+    `sampel 1: ${samples[0] ?? ""}`,
+    ...(samples[1] ? [`sampel 2: ${samples[1]}`] : []),
+  ]
+  return { lines, reason: "json-shape" }
+}
+
 // ---------------------------------------------------------------------------
 // generik: dedupe berurutan, baris kosong, noise, pemotongan head+tail
 // ---------------------------------------------------------------------------
@@ -1468,6 +1525,9 @@ export function compressShellOutput(
   const trimmedText = text.trim()
   if (trimmedText.startsWith("{") || trimmedText.startsWith("[")) {
     specific = compressJsonMinify(text)
+    // JSON yang tetap besar sesudah minify (atau minify tidak hemat):
+    // ringkas jadi deskripsi bentuk, bukan head+tail yang menyesatkan.
+    if (!specific) specific = describeJsonShape(text)
   }
   if (!specific) switch (kind) {
     case "go-test":
