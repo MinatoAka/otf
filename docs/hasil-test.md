@@ -322,3 +322,20 @@ sesi mana pun. Perbaikan:
   bucket format lama 25 jam -> nol; bucket format lama 1 jam -> utuh;
   bucket berjendela 25 jam -> nol saat dibaca.
 - Suite: tests 70, pass 70, fail 0; typecheck bersih.
+
+### v0.7.3 — hentikan spam retry RPC stats yang selalu 400 (2026-12-22)
+
+Pemeriksaan lanjutan log server (agregasi, bukan dump): POST
+`/api/rpc/otf/stats` tercatat 34 kali — 33×400 + 1×500, **0 sukses**.
+Attempt ber-location ditolak `Expected object at ["location"]`,
+attempt tanpa location ditolak `Expected Rpc.Input`. Footer tetap
+hidup karena payload event `updated`, bukan karena RPC.
+
+- Refresh TUI kini **satu percobaan ber-location per pemicu** (event
+  baru, perintah `/otf`, ganti sesi). Tidak ada lagi 3 ronde × 2
+  attempt dan tidak ada lagi retry 1500 ms berulang.
+- Bila belum pernah tersambung sama sekali, satu percobaan ulang
+  dijadwalkan 30 detik kemudian (handler bisa belum terdaftar saat
+  start); sesudah pernah tersambung, kegagalan tidak dijadwalkan
+  ulang — pemicu berikutnya yang mencoba lagi.
+- Suite: tests 70, pass 70, fail 0; typecheck bersih.

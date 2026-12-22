@@ -62,8 +62,12 @@ sesi yang sama tidak menumpuk angka selamanya. Statistik server
 dipersistensikan per sesi (storage plugin, di-prune otomatis maks.
 100 sesi / 30 hari) dan ditulis balik tiap kompresi, jadi angkanya
 bertahan lintas restart server; bila panggilan pertama di TUI kalah
-balapan dengan registrasi handler, TUI me-retry terjadwal sampai
-tersambung.
+balapan dengan registrasi handler, TUI mencoba lagi satu kali jauh
+ke depan (30 detik) selama belum pernah tersambung, lalu berhenti —
+penolakan skema RPC 400 bersifat deterministik dan mengulanginya
+hanya menambah noise log (terverifikasi: 33×400 + 1×500, 0 sukses
+pada core 2.6.5). Angka footer tetap hidup dari payload event
+`updated`.
 
 > Catatan: setelah memasang/mengupdate OTF, **restart OpenCode** (atau
 > `/reload`) supaya server membaca ulang `package.json` dan menemukan bagian

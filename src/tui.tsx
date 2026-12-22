@@ -77,55 +77,48 @@ export default Plugin.define({
       }
     })()
     let connected = false
+    let everConnected = false
     let lastError = ""
     let retryTimer: ReturnType<typeof setTimeout> | undefined
+    // Bukti log (Des 2026, core 2.6.5): POST /api/rpc/otf/stats tercatat
+    // 33x400 + 1x500, 0 sukses — attempt ber-location ditolak
+    // (`Expected object at ["location"]`) dan attempt tanpa location
+    // juga ditolak (`Expected Rpc.Input`). Retry 3 ronde x 2 attempt +
+    // retryTimer hanya mengulang penolakan yang sama. Mitigasi: SATU
+    // percobaan ber-location per refresh; bila gagal, jangan spam —
+    // angka footer tetap hidup dari payload event `updated`, dan
+    // refresh berikutnya (event baru / perintah /otf / ganti sesi)
+    // mencoba lagi bentuk yang sama tepat satu kali.
     const refresh = async (): Promise<void> => {
       const viewed = viewedSessionId()
       const statsInput = viewed ? { sessionID: viewed } : {}
-      const attempts: Array<() => Promise<unknown>> = [
-        () => client.stats(statsInput, { location: loc } as never),
-        () => client.stats(statsInput),
-      ]
-      // Core baru tidak lagi menunggu registrasi plugin sebelum menjawab
-      // RPC: panggilan pertama bisa balapan dengan registrasi handler.
-      // Ulangi beberapa kali dengan jeda singkat sebelum menyerah.
-      for (let round = 0; round < 3; round++) {
-        for (let i = 0; i < attempts.length; i++) {
-          try {
-            // Output RPC berbasis JSON Schema bertipe `unknown` di TS; bentuknya
-            // sudah dijamin skema OtfRpc, jadi dipersempit ke OtfStats.
-            const data = (await attempts[i]()) as OtfStats
-            // Fallback tanpa location membaca bucket default yang kosong —
-            // jangan sampai itu menimpa angka hidup dari payload event.
-            // Payload dengan sessionID berbeda dari yang dilihat juga
-            // tidak boleh menimpa: itu angka sesi lain.
-            const viewedNow = viewedSessionId()
-            const belongs = !data.sessionID || !viewedNow || data.sessionID === viewedNow
-            if (belongs && !(i > 0 && data.compressed === 0 && stats().compressed > 0)) {
-              setStats(data)
-            }
-            connected = true
-            lastError = ""
-            if (retryTimer) {
-              clearTimeout(retryTimer)
-              retryTimer = undefined
-            }
-            return
-          } catch (err) {
-            lastError = err instanceof Error ? err.message : String(err)
-          }
-        }
-        if (round < 2) await new Promise((r) => setTimeout(r, 700))
-      }
-      connected = false
-      // Registrasi handler bisa lebih lambat dari jendela percobaan di
-      // atas (device sibuk): jadwalkan ulang sampai tersambung, supaya
-      // detail tidak hilang permanen hanya karena kalah balapan start.
-      if (!retryTimer) {
-        retryTimer = setTimeout(() => {
+      try {
+        const data = (await client.stats(statsInput, { location: loc } as never)) as OtfStats
+        const viewedNow = viewedSessionId()
+        const belongs = !data.sessionID || !viewedNow || data.sessionID === viewedNow
+        if (belongs) setStats(data)
+        connected = true
+        everConnected = true
+        lastError = ""
+        if (retryTimer) {
+          clearTimeout(retryTimer)
           retryTimer = undefined
-          void refresh()
-        }, 1500)
+        }
+      } catch (err) {
+        connected = false
+        lastError = err instanceof Error ? err.message : String(err)
+        // Penolakan skema (400) bersifat deterministik untuk bentuk
+        // panggilan ini — mengulanginya tidak mengubah hasil. Jadwalkan
+        // SATU percobaan ulang jauh ke depan hanya bila belum pernah
+        // tersambung sama sekali (handler mungkin belum terdaftar saat
+        // start), setelah itu berhenti sampai ada pemicu baru.
+        if (!retryTimer && !everConnected) {
+          retryTimer = setTimeout(() => {
+            retryTimer = undefined
+            void refresh()
+          }, 30000)
+        }
+        if (retryTimer) retryTimer.unref?.()
       }
     }
     void refresh()
