@@ -24,6 +24,11 @@ export const OtfRpc = Rpc.define({
           savedPercent: { type: "number" },
           lastReason: { type: "string" },
           sessionID: { type: "string" },
+          byTool: {
+            type: "array",
+            items: { type: "object", additionalProperties: true },
+            description: "Per-tool compression counters, largest retained output first (max 8)",
+          },
         },
         required: ["enabled", "mode", "compressed", "beforeChars", "afterChars", "savedPercent", "lastReason", "sessionID"],
         additionalProperties: false,
@@ -55,4 +60,5 @@ export interface OtfStats {
   savedPercent: number
   lastReason: string
   sessionID: string
+  byTool?: Array<{ tool: string; count: number; beforeChars: number; afterChars: number }>
 }

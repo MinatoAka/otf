@@ -167,6 +167,38 @@ describe("wiring plugin V2 (mock ctx)", () => {
     assert.equal(last.sessionID, "ses-a")
   })
 
+  test("statistik per-tool: byTool tercatat di RPC dan otf_resume, terisolasi per sesi", async () => {
+    const storageData = new Map<string, unknown>()
+    const hooks = await loadPlugin({}, storageData)
+    const rpc = (hooks as any).__rpc as { handlers?: Record<string, (input: any) => Promise<any>> }
+    const tools = (hooks as any).__tools as Map<string, any>
+    const compressOnce = async (id: string, sessionID: string, tag: string) => {
+      const raw = Array.from({ length: 300 }, (_, i) => `${tag}-${i}`).join("\n")
+      await hooks["execute.before"]({ tool: "shell", id, sessionID, input: { command: "seq 1 300" } })
+      await hooks["execute.after"]({ tool: "shell", id, sessionID, input: { command: "seq 1 300" }, status: "completed", result: { output: raw } })
+    }
+    await compressOnce("t1a", "ses-t1", "ta")
+    await compressOnce("t1b", "ses-t1", "tb")
+    await compressOnce("t2a", "ses-t2", "tc")
+
+    const s1 = await rpc.handlers!.stats({ sessionID: "ses-t1" })
+    assert.equal(s1.byTool.length, 1)
+    assert.equal(s1.byTool[0].tool, "shell")
+    assert.equal(s1.byTool[0].count, 2)
+    assert.ok(s1.byTool[0].beforeChars > s1.byTool[0].afterChars)
+    const s2 = await rpc.handlers!.stats({ sessionID: "ses-t2" })
+    assert.equal(s2.byTool[0].count, 1)
+
+    const res = await tools.get("otf_resume").execute({ sessionID: "ses-t1" }, {})
+    const payload = typeof res.content === "string" ? JSON.parse(res.content) : res.output
+    assert.equal(payload.ok, true)
+    assert.equal(payload.byTool[0].tool, "shell")
+    assert.equal(payload.byTool[0].count, 2)
+    const miss = await tools.get("otf_resume").execute({ sessionID: "ses-tidak-ada" }, {})
+    const missPayload = typeof miss.content === "string" ? JSON.parse(miss.content) : miss.output
+    assert.deepEqual(missPayload.byTool, [])
+  })
+
   test("persist dua setup bersamaan: bucket sesi lain tidak tertimpa snapshot basi", async () => {
     const storageData = new Map<string, unknown>()
     const first = await loadPlugin({}, storageData)
@@ -552,6 +584,7 @@ describe("wiring plugin V2 (mock ctx)", () => {
       savedPercent: 0,
       lastReason: "",
       sessionID: "__default__",
+      byTool: [],
     })
 
     const raw = Array.from({ length: 300 }, (_, i) => String(i + 1)).join("\n")

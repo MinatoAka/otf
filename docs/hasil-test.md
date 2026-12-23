@@ -418,3 +418,21 @@ Temuan live per sesi: sesi ChronosPrem outputnya terkompresi nyata
   mencemari (full-store ditulis ke disk nyata).
 - Suite: tests 76, pass 76, fail 0 (duration_ms 6844.792341);
   typecheck bersih.
+
+### v0.11.0 — statistik per-tool (byTool) (2026-12-23)
+
+- **Bucket statistik kini mencatat per-tool** secara inkremental
+  (`count`, `beforeChars`, `afterChars`; maks 32 tool per sesi,
+  yang terkecil dibuang) di satu titik `recordCompression` yang
+  dipakai jalur `execute.after` dan jalur historis sekaligus.
+  Reset harian turut mengosongkan `byTool`; bucket lama tanpa
+  field ini dimuat sebagai kosong (parse defensif di muat dan di
+  merge-persist).
+- **Diekspos** sebagai `byTool` (maks 8, terbesar char-sesudahnya
+  lebih dulu) di balasan RPC `stats` dan payload `otf_resume` —
+  menjawab "tool mana yang paling banyak makan/sisa konteks"
+  per sesi tanpa membaca ulang riwayat.
+- Test baru membuktikan pencatatan per sesi di kedua permukaan
+  itu, dan bentuk stats kosong kini menyertakan `byTool: []`.
+- Suite: tests 77, pass 77, fail 0 (duration_ms 11425.800256);
+  typecheck bersih.

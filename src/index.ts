@@ -92,6 +92,8 @@ export default {
       // Tanpa sessionID eksplisit, handler menjawab bucket sesi terakhir
       // yang aktif — TUI tidak punya akses sessionID aktifnya sendiri.
       const DAY_MS = 24 * 60 * 60 * 1000
+      const MAX_TOOL_STATS = 32
+      type ToolStat = { count: number; beforeChars: number; afterChars: number }
       type StatsBucket = {
         compressed: number
         beforeChars: number
@@ -99,6 +101,7 @@ export default {
         lastReason: string
         updatedAt: number
         windowStartAt: number
+        byTool: Record<string, ToolStat>
       }
       const emptyBucket = (): StatsBucket => ({
         compressed: 0,
@@ -107,7 +110,32 @@ export default {
         lastReason: "",
         updatedAt: 0,
         windowStartAt: Date.now(),
+        byTool: {},
       })
+      const pruneToolMap = (m: Record<string, ToolStat>): Record<string, ToolStat> => {
+        const keys = Object.keys(m)
+        if (keys.length <= MAX_TOOL_STATS) return m
+        return Object.fromEntries(
+          Object.entries(m)
+            .sort((a, b) => b[1].afterChars - a[1].afterChars)
+            .slice(0, MAX_TOOL_STATS),
+        )
+      }
+      const parseByTool = (raw: unknown): Record<string, ToolStat> => {
+        const out: Record<string, ToolStat> = {}
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out
+        const nonNeg = (v: unknown) => (Number.isFinite(v) ? Math.max(0, Number(v)) : 0)
+        for (const [tool, v] of Object.entries(raw as Record<string, any>)) {
+          if (!v || typeof v !== "object") continue
+          out[tool] = { count: nonNeg(v.count), beforeChars: nonNeg(v.beforeChars), afterChars: nonNeg(v.afterChars) }
+        }
+        return pruneToolMap(out)
+      }
+      const topToolsOf = (b: StatsBucket, limit = 8) =>
+        Object.entries(b.byTool ?? {})
+          .map(([tool, s]) => ({ tool, count: s.count, beforeChars: s.beforeChars, afterChars: s.afterChars }))
+          .sort((a, b2) => b2.afterChars - a.afterChars)
+          .slice(0, limit)
       const buckets = new Map<string, StatsBucket>()
       let lastSessionId = "__default__"
       // Nolkan counter bila jendela 24 jam bucket ini sudah lewat.
@@ -124,6 +152,7 @@ export default {
           b.beforeChars = 0
           b.afterChars = 0
           b.lastReason = ""
+          b.byTool = {}
           b.windowStartAt = now
           return true
         }
@@ -165,6 +194,7 @@ export default {
               lastReason: typeof v.lastReason === "string" ? v.lastReason : "",
               updatedAt: Number.isFinite(v.updatedAt) ? Number(v.updatedAt) : 0,
               windowStartAt: Number.isFinite(v.windowStartAt) ? Number(v.windowStartAt) : 0,
+              byTool: parseByTool(v.byTool),
             })
           }
         } else {
@@ -180,6 +210,7 @@ export default {
               // bucket berumur >30 hari / updatedAt=0 sebelum sempat dibaca.
               updatedAt: Date.now(),
               windowStartAt: Date.now(),
+              byTool: {},
             })
           }
         }
@@ -229,6 +260,7 @@ export default {
                   lastReason: typeof v.lastReason === "string" ? v.lastReason : "",
                   updatedAt: Number.isFinite(v.updatedAt) ? Number(v.updatedAt) : 0,
                   windowStartAt: Number.isFinite(v.windowStartAt) ? Number(v.windowStartAt) : 0,
+                  byTool: parseByTool(v.byTool),
                 }
                 const mine = buckets.get(sid)
                 const newer =
@@ -244,6 +276,25 @@ export default {
             await (ctx as any).storage?.set?.("statsBySession", Object.fromEntries(buckets))
           } catch {}
         })
+      }
+      // Satu titik pencatatan kompresi: total bucket + per-tool
+      // (counter inkremental, terbatasi MAX_TOOL_STATS per sesi).
+      const recordCompression = (sid: string, tool: string, res: CompressResult): StatsBucket => {
+        const bucket = bucketFor(sid)
+        lastBucketId = sid
+        bucket.compressed++
+        bucket.beforeChars += res.beforeChars
+        bucket.afterChars += res.afterChars
+        bucket.lastReason = res.reason
+        const t = bucket.byTool[tool] ?? { count: 0, beforeChars: 0, afterChars: 0 }
+        t.count++
+        t.beforeChars += res.beforeChars
+        t.afterChars += res.afterChars
+        bucket.byTool[tool] = t
+        if (Object.keys(bucket.byTool).length > MAX_TOOL_STATS) bucket.byTool = pruneToolMap(bucket.byTool)
+        bucket.updatedAt = Date.now()
+        persistStats()
+        return bucket
       }
       // Persistensikan hasil normalisasi saat muat (jangkar/reset harian)
       // supaya storage tidak menyimpan bentuk bucket lama selamanya.
@@ -273,6 +324,7 @@ export default {
                 savedPercent: savedPercentOf(b),
                 lastReason: b.lastReason,
                 sessionID: sid,
+                byTool: topToolsOf(b),
               }
               return out
             },
@@ -423,14 +475,7 @@ export default {
                 ? `${res.output}\n[otf-ref:${refId}] output penuh ${refLines ?? res.beforeLines} baris tersimpan lokal — ambil jendela barisnya dengan otf_fetch {id:"${refId}", fromLine} bila perlu`
                 : res.output
               setText(withRef)
-              const bucket = bucketFor(sid)
-              lastBucketId = sid
-              bucket.compressed++
-              bucket.beforeChars += res.beforeChars
-              bucket.afterChars += res.afterChars
-              bucket.lastReason = res.reason
-              bucket.updatedAt = Date.now()
-              persistStats()
+              recordCompression(sid, tool, res)
             } catch {}
           }
         }
@@ -496,14 +541,7 @@ export default {
             } catch {}
           }
 
-          const bucket = bucketFor(sid)
-          lastBucketId = sid
-          bucket.compressed++
-          bucket.beforeChars += res.beforeChars
-          bucket.afterChars += res.afterChars
-          bucket.lastReason = res.reason
-          bucket.updatedAt = Date.now()
-          persistStats()
+          const bucket = recordCompression(sid, event.tool, res)
           notifyStats(bucket)
 
           const withRef = refId
@@ -592,7 +630,8 @@ export default {
             const entries = listStoredOutputs(sid, limit)
             const lines = entries.map((e) => `${e.id} (${e.bytes} B, ${e.lines} baris, ${e.mtime})`)
             const stateBlock = [`<otf_state session="${sid}" stored="${entries.length}">`, ...lines.slice(0, 20)].join("\n").slice(0, 2048)
-            return otfToolResult({ ok: true, sessionID: sid, stored: entries.length, entries, stateBlock })
+            const b = buckets.get(sid)
+            return otfToolResult({ ok: true, sessionID: sid, stored: entries.length, entries, stateBlock, byTool: b ? topToolsOf(b) : [] })
           },
         })
         editor.add({
