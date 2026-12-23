@@ -177,6 +177,31 @@ membuat ambang gagalnya 800 baris), dan `headLines`/`tailLines`
 menentukan berapa banyak awal/akhir yang dipertahankan saat pemotongan
 terjadi di mode mana pun.
 
+## Output penuh lokal: `otf_fetch` / `otf_search` / `otf_resume`
+
+Setiap output yang dikompresi disimpan utuh sebagai teks lokal di
+`tool-output/otf/<sessionID>/<id>.txt` (maks 100 file per sesi, umur
+30 hari, maks 8 MB per file) dan footer hasil terkompresi membawa
+satu baris pointer `[otf-ref:<id>]`. Isi penuh **tidak pernah**
+didorong otomatis ke konteks — hanya tool ini yang bisa mengambilnya,
+selalu atas permintaan eksplisit:
+
+- **`otf_fetch {id, fromLine?, count?, sessionID?}`** — satu jendela
+  baris dari output tersimpan (maks 200 baris / 16K karakter).
+- **`otf_search {query, limit?, sessionID?}`** — pencarian substring
+  case-insensitive atas file tersimpan sesi itu (100 file terbaru,
+  anggaran baca 8 MB, maks 20 match). Hasilnya hanya id ref + nomor
+  baris + cuplikan pendek; `truncated` jujur bila berhenti karena
+  batas. Query kosong ditolak; tak ketemu sukses dengan match kosong.
+- **`otf_resume {sessionID?, limit?}`** — daftar output tersimpan
+  sesi itu (id, ukuran, baris, waktu) plus blok state ringkas,
+  dan field `byTool`: counter kompresi per-tool sesi itu
+  (jumlah, char sebelum/sesudah; maks 8, sisa terbesar lebih dulu)
+  — sumber angka yang sama dengan field `byTool` di RPC `stats`.
+
+Opsi `keepFullOutput: false` mematikan penyimpanan ini (perilaku lama:
+hanya teks terkompresi, tanpa pointer).
+
 ## Tool grep/glob (opt-in)
 
 Secara default hanya output tool `shell`/`bash` yang diproses. Tambahkan
