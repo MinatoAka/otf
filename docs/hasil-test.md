@@ -436,3 +436,18 @@ Temuan live per sesi: sesi ChronosPrem outputnya terkompresi nyata
   itu, dan bentuk stats kosong kini menyertakan `byTool: []`.
 - Suite: tests 77, pass 77, fail 0 (duration_ms 11425.800256);
   typecheck bersih.
+
+### v0.11.1 — kalibrasi divisor estimator token 4 → 3 (2026-12-25)
+
+- **Pengukuran** atas `opencode.db` lokal (metode sama dengan
+  kalibrasi memory v0.11.1): prosa polos 3.83 char/token,
+  konten campuran kode/JSON/log berbobot 3.0-3.5 char/token
+  lintas model. Output tool yang menjadi input estimator ini
+  masuk kategori campuran, jadi divisor diganti 4 → 3 di
+  `estimateTokens` (`src/filters.ts`). Persentase hemat di
+  footer berbasis char sehingga tidak berubah; yang berubah
+  hanya angka token pada metadata/footer.
+- Test yang ada diperkuat satu asersi eksak
+  (`estimateTokens("a"×300) === 100`).
+- Suite: tests 77, pass 77, fail 0 (duration_ms 3354.091249);
+  typecheck bersih.

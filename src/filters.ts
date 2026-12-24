@@ -48,7 +48,10 @@ export interface CompressResult {
 }
 
 /**
- * Estimasi token kasar: karakter CJK ~1 token/code point, sisanya ~4 char/token.
+ * Estimasi token kasar: karakter CJK ~1 token/code point, sisanya ~3 char/token.
+ * Divisor 3 (bukan 4) terkalibrasi dari DB sesi nyata: konten campuran
+ * kode/JSON/log (input utama estimator ini) terukur 3.0-3.5 char/token
+ * lintas model; prosa polos ~3.8 tetap dalam toleransi estimasi.
  * Dihitung per code point (bukan per unit UTF-16) supaya pasangan surrogate
  * — emoji dan CJK Ekstensi-B di luar BMP, yang `length`-nya 2 tapi isinya
  * satu karakter — tidak kelebihan/kekurangan hitung.
@@ -72,7 +75,7 @@ export function estimateTokens(text: string): number {
       cjk++
     }
   }
-  return Math.max(1, cjk + Math.ceil((points - cjk) / 4))
+  return Math.max(1, cjk + Math.ceil((points - cjk) / 3))
 }
 
 /** Fingerprint isi output untuk dedupe lintas panggilan dalam satu sesi. */

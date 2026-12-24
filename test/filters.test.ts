@@ -611,5 +611,6 @@ describe("regresi audit OTF", () => {
     assert.equal(estimateTokens("😀".repeat(100)), 100)
     assert.equal(estimateTokens("\u{20000}".repeat(100)), 100)
     assert.ok(estimateTokens("a".repeat(100)) < 50)
+    assert.equal(estimateTokens("a".repeat(300)), 100) // divisor terkalibrasi: 3 char/token non-CJK
   })
 })
