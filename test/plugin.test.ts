@@ -639,6 +639,22 @@ describe("optimasi: dedupe sesi + grep opt-in", () => {
     assert.notEqual(third.metadata.otf.reason, "session-dedupe")
   })
 
+  test("dedupe tidak berlaku untuk tool execute (hasil query Code Mode tidak disembunyikan di balik penanda)", async () => {
+    const hooks = await loadPlugin({ tools: ["shell", "execute"] })
+    const raw = Array.from({ length: 300 }, (_, i) => `baris-${i}`).join("\n")
+    const runOnce = async (id: string) => {
+      await hooks["execute.before"]({ tool: "execute", id, input: { script: "query()" } })
+      const event: any = { tool: "execute", id, input: { script: "query()" }, status: "completed", result: { output: raw, metadata: {} } }
+      await hooks["execute.after"](event)
+      return event.result
+    }
+    const first = await runOnce("x1")
+    const second = await runOnce("x2")
+    assert.doesNotMatch(second.output, /output identik dengan panggilan/)
+    const normRef = (s: string) => s.replace(/\[otf-ref:[^\]]+\]/g, "[otf-ref:<id>]").replace(/id:"[^"]+"/g, 'id:"<id>"')
+    assert.equal(normRef(second.output), normRef(first.output), "output execute kedua identik dengan pertama (dikompresi normal, tanpa penanda dedupe)")
+  })
+
   test("tool grep opt-in dikelompokkan per file", async () => {
     const hooks = await loadPlugin({ tools: ["shell", "grep"] })
     const raw = Array.from({ length: 30 }, (_, i) => `src/a.ts:${i + 1}: cocok ${i}`).join("\n")

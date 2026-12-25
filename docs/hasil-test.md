@@ -451,3 +451,17 @@ Temuan live per sesi: sesi ChronosPrem outputnya terkompresi nyata
   (`estimateTokens("a"×300) === 100`).
 - Suite: tests 77, pass 77, fail 0 (duration_ms 3354.091249);
   typecheck bersih.
+
+### v0.11.2 — execute dikecualikan dari dedupe sesi (2026-12-26)
+
+Bug tercatat di memory global (`harness-tool-bugs-2026-12`):
+hasil Code Mode `execute` yang identik berulang diganti penanda
+dedupe OTF sehingga data baru bisa tersembunyi di balik notice.
+Perbaikan: `dedupe()` di `execute.after` dan jalur historis
+melewatkan tool `execute` — hasil query terstruktur selalu
+dikembalikan utuh (tetap dikompresi normal), sementara dedupe
+shell/grep/glob tidak berubah. Test regresi membuktikan output
+execute kedua kali identik dengan pertama, tanpa penanda.
+
+- Suite: tests 78, pass 78, fail 0 (duration_ms 8164.354685);
+  typecheck bersih.

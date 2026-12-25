@@ -362,12 +362,19 @@ export default {
         dedupeEnabled = false
         console.error("[otf] ctx.session.hook tidak tersedia — dedupe sesi dinonaktifkan (fail-open)")
       }
-      const dedupe = (sessionID: unknown, command: string, text: string, res: CompressResult): CompressResult =>
-        applySessionDedupe(seenOutputs, typeof sessionID === "string" ? sessionID : String(sessionID ?? ""), command, text, res, {
-          minBytes: options.minBytes,
-          minLines: options.minLines,
-          enabled: dedupeEnabled,
-        })
+      // Tool `execute` (Code Mode) dikecualikan dari dedupe sesi: hasilnya
+      // JSON query terstruktur yang dipolling agent — marker "output
+      // identik" di sana menyembunyikan data baru di balik notice
+      // (bug tercatat harness-tool-bugs-2026-12). Dedupe tetap aktif
+      // untuk shell/grep/glob dan jalur historis tool lain.
+      const dedupe = (sessionID: unknown, command: string, text: string, res: CompressResult, toolName?: string): CompressResult =>
+        toolName === "execute"
+          ? res
+          : applySessionDedupe(seenOutputs, typeof sessionID === "string" ? sessionID : String(sessionID ?? ""), command, text, res, {
+              minBytes: options.minBytes,
+              minLines: options.minLines,
+              enabled: dedupeEnabled,
+            })
 
       // Jalur kedua (jaring pengaman historis): SDK 2.6.4 tidak punya
       // `messages.transform`, jadi dipakai hook `context` yang ada.
@@ -458,7 +465,7 @@ export default {
                     : isSoftTool(tool)
                       ? compressShellOutput(tool, text, softOptions(ctx.options as Record<string, unknown>), "completed")
                       : compressShellOutput(tool, text, ctx.options as Record<string, unknown>, "completed")
-              res = dedupe(sid, tool, text, res)
+              res = dedupe(sid, tool, text, res, tool)
               if (!res.changed) continue
               let refId: string | undefined
               let refLines: number | undefined
@@ -523,7 +530,7 @@ export default {
                   ? // Tool plugin/web: hanya minify+dedupe+cleanup, isi tengah tidak dibuang.
                     compressShellOutput(command, text, softOptions(ctx.options as Record<string, unknown>), "completed")
                   : compressShellOutput(command, text, ctx.options as Record<string, unknown>, "completed")
-          res = dedupe(event.sessionID, command, text, res)
+          res = dedupe(event.sessionID, command, text, res, event.tool)
           if (!res.changed) return
 
           // Simpan output penuh SEBELUM kompresi untuk ditarik ulang
