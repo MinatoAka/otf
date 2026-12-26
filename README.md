@@ -72,7 +72,7 @@ otf/
 │   ├── full-store.ts          Output penuh lokal per sesi: simpan, jendela baris (otf_fetch), pencarian keyword (otf_search)
 │   ├── rpc.ts                 Kontrak RPC statistik sesi untuk TUI part
 │   └── tui.tsx                Penanda footer, toast, dan perintah /otf
-├── test/                      77 test: filters.test.ts + plugin.test.ts (mock ctx V2/V1)
+├── test/                      78 test: filters.test.ts + plugin.test.ts (mock ctx V2/V1)
 ├── install.sh                 Installer curl | sh
 ├── package.json
 └── README.md                  File ini
