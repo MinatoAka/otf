@@ -465,3 +465,15 @@ execute kedua kali identik dengan pertama, tanpa penanda.
 
 - Suite: tests 78, pass 78, fail 0 (duration_ms 8164.354685);
   typecheck bersih.
+
+## v0.11.3 — skema output ketiga tool (perbaikan Code Mode)
+
+- `otf_fetch`, `otf_resume`, dan `otf_search` kini mendeklarasikan
+  skema `output` (objek dengan `ok` wajib + properti tambahan bebas).
+  Tanpa itu, pemanggilan lewat Code Mode (`execute`) gagal dengan
+  “declared output without an output schema” padahal pemanggilan
+  native bekerja — bentuk hasil dan perilaku tool tidak berubah.
+- Assertion regresi di test registrasi: ketiga tool wajib membawa
+  skema output bertipe object.
+
+Suite: tests 78, suites 21, pass 78, fail 0 (duration_ms 6957.213696); typecheck bersih.

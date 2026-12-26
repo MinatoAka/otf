@@ -300,6 +300,9 @@ describe("wiring plugin V2 (mock ctx)", () => {
     const tools = (hooks as any).__tools as Map<string, any>
     assert.equal(typeof tools.get("otf_fetch")?.execute, "function")
     assert.equal(typeof tools.get("otf_resume")?.execute, "function")
+    for (const name of ["otf_fetch", "otf_resume", "otf_search"]) {
+      assert.equal(tools.get(name)?.output?.type, "object", `${name} harus mendeklarasikan output schema agar bisa dipanggil via Code Mode`)
+    }
 
     const raw = Array.from({ length: 300 }, (_, i) => `baris-${i + 1}`).join("\n")
     await hooks["execute.before"]({ tool: "shell", id: "ref1", sessionID: "ses-ref", input: { command: "seq 1 300" } })

@@ -606,6 +606,12 @@ export default {
             required: ["id"],
             additionalProperties: false,
           },
+          output: {
+            type: "object",
+            properties: { ok: { type: "boolean" }, id: { type: "string" }, error: { type: "string" } },
+            required: ["ok"],
+            additionalProperties: true,
+          },
           options: { namespace: "otf" },
           execute: async (input: any) => {
             const sid = typeof input?.sessionID === "string" && input.sessionID ? input.sessionID : lastSessionId
@@ -629,6 +635,12 @@ export default {
               limit: { type: "integer", minimum: 1, maximum: 100, description: "Max entries to list (default 20)" },
             },
             additionalProperties: false,
+          },
+          output: {
+            type: "object",
+            properties: { ok: { type: "boolean" }, sessionID: { type: "string" }, stored: { type: "number" }, error: { type: "string" } },
+            required: ["ok"],
+            additionalProperties: true,
           },
           options: { namespace: "otf" },
           execute: async (input: any) => {
@@ -654,6 +666,12 @@ export default {
             },
             required: ["query"],
             additionalProperties: false,
+          },
+          output: {
+            type: "object",
+            properties: { ok: { type: "boolean" }, sessionID: { type: "string" }, query: { type: "string" }, error: { type: "string" } },
+            required: ["ok"],
+            additionalProperties: true,
           },
           options: { namespace: "otf" },
           execute: async (input: any) => {
