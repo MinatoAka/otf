@@ -15,6 +15,7 @@ import {
 } from "./filters.ts"
 import { OtfRpc, type OtfStats } from "./rpc.ts"
 import { fetchWindow, listStoredOutputs, searchStoredOutputs, storeFullOutput } from "./full-store.ts"
+import { formatUsageReport, resolveOtfDbPath, runUsageReport } from "./usage.ts"
 
 // OTF (OpenCode Token Filter): plugin yang memangkas output terlalu panjang sebelum masuk konteks LLM.
 // Implementasi native TypeScript: tidak ada binary eksternal dan tidak ada
@@ -683,6 +684,35 @@ export default {
             return otfToolResult({ ok: true, sessionID: sid, query, ...got })
           },
         })
+        if (options.usage) {
+          editor.add({
+            name: "otf_usage",
+            description:
+              "Report RECORDED token usage and cost for a session (server aggregate + per-model breakdown, cache-hit ratio) read-only from opencode.db. Numbers are recorded server/provider figures, not OTF char estimates. Gated: registered only when the plugin option usage:true is set.",
+            input: {
+              type: "object",
+              properties: {
+                sessionID: { type: "string", description: "Session to report (default: most recent active session)" },
+                dbPath: { type: "string", description: "Optional opencode.db path override (default: ~/.local/share/opencode/opencode.db)" },
+              },
+              additionalProperties: false,
+            },
+            output: {
+              type: "object",
+              properties: { ok: { type: "boolean" }, sessionID: { type: "string" }, error: { type: "string" } },
+              required: ["ok"],
+              additionalProperties: true,
+            },
+            options: { namespace: "otf" },
+            execute: async (input: any) => {
+              const sid = typeof input?.sessionID === "string" && input.sessionID ? input.sessionID : lastSessionId
+              const dbPath = resolveOtfDbPath(input?.dbPath, process.cwd())
+              const r = await runUsageReport(dbPath, sid)
+              if (!r.ok || !r.data) return otfToolResult({ ok: false, sessionID: sid, error: r.error ?? "laporan usage gagal" })
+              return otfToolResult({ ok: true, sessionID: sid, report: formatUsageReport(sid, r.data), aggregate: r.data.aggregate, perModel: r.data.perModel })
+            },
+          })
+        }
       })
     },
   }),

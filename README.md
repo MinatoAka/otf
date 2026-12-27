@@ -36,6 +36,7 @@ binary eksternal, dan bila kompresi gagal output asli diteruskan
 | Dedupe sesi | Output yang persis sama pada panggilan berikutnya dalam sesi yang sama diganti penanda sidik pendek (cache dibersihkan saat compaction) — kecuali tool `execute` (Code Mode), yang hasil query-nya tidak pernah disembunyikan di balik penanda. |
 | Output penuh lokal | Versi utuh tiap kompresi tersimpan per sesi di belakang pointer `[otf-ref:<id>]`; ambil jendela barisnya dengan `otf_fetch`, daftar dengan `otf_resume`, atau cari keyword (case-insensitive, terbatas 100 file/8 MB/20 match) dengan `otf_search` — tidak pernah didorong otomatis ke konteks. |
 | Statistik per sesi | Angka footer dan perintah `/otf` dihitung per `sessionID` (tanpa parameter: sesi terakhir yang aktif) dan dipersistensikan ke storage plugin; counter auto-reset tiap 24 jam dan bucket sesi lama di-prune otomatis (maks. 100 sesi / umur 30 hari) sehingga total tidak menumpuk selamanya. Breakdown per-tool (jumlah, char sebelum/sesudah; maks 32 tool per sesi) tersedia di field `byTool` RPC stats dan hasil `otf_resume`. |
+| Laporan token tercatat (opt-in, gated) | Dengan opsi plugin `usage: true`, tool `otf_usage` terdaftar dan melaporkan token/cost **tercatat** per sesi dari `opencode.db` read-only (agregat server `session_v2`, rincian per model, rasio cache-hit) — terpisah tegas dari estimasi hemat karakter. Default mati (nol beban skema sesi biasa); db/python3 tidak tersedia → `ok:false` tanpa mengganggu kompresi. |
 | `grep`/`glob` (opt-in) | Hasil grep dikelompokkan per file dan hasil glob per direktori, bila kedua tool itu ditambahkan ke opsi `tools`. Tool `read` sengaja tidak pernah dikompresi. |
 | Tool plugin lain (opt-in wildcard) | Nama tool mendukung pola awalan (`builder_*`, `reviewer_*`, `deployer_*`, `memory_*`, `writer_*`) dan `webfetch`/`websearch`. Tool-tool ini masuk jalur **soft**: hanya minify JSON lossless, dedupe, dan pembersihan — isi tengah tidak dipotong head+tail oleh OTF (output yang masih melewati batas `tool_output` tetap dipotong core dari tengah sejak v2.6.4, dengan penanda + file tersimpan). `read`/`edit`/`write`/`question`/`skill` terblokir keras dan tidak pernah dikompresi apa pun isinya daftar `tools`. |
 
@@ -70,9 +71,10 @@ otf/
 │   ├── index.ts               Plugin V2 (hook, dedupe sesi, compaction) + shim V1
 │   ├── filters.ts             Semua kompresi murni: klasifikasi per-segment, format khusus, generik, grep/glob, JSON, token
 │   ├── full-store.ts          Output penuh lokal per sesi: simpan, jendela baris (otf_fetch), pencarian keyword (otf_search)
+│   ├── usage.ts               Laporan token tercatat gated (otf_usage): agregat session_v2 + per-model dari opencode.db read-only
 │   ├── rpc.ts                 Kontrak RPC statistik sesi untuk TUI part
 │   └── tui.tsx                Penanda footer, toast, dan perintah /otf
-├── test/                      78 test: filters.test.ts + plugin.test.ts (mock ctx V2/V1)
+├── test/                      84 test: filters.test.ts + plugin.test.ts (mock ctx V2/V1)
 ├── install.sh                 Installer curl | sh
 ├── package.json
 └── README.md                  File ini

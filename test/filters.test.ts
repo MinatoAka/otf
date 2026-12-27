@@ -14,6 +14,7 @@ import {
   softOptions,
   stripAnsi,
 } from "../src/filters.ts"
+import { cacheHitRatio, formatUsageReport } from "../src/usage.ts"
 
 const repeat = (s: string, n: number) => Array.from({ length: n }, () => s)
 
@@ -27,6 +28,38 @@ describe("resolveOptions", () => {
   test("mode tidak dikenal jatuh ke safe", () => {
     assert.equal(resolveOptions({ mode: "ngebut" }).mode, "safe")
     assert.equal(resolveOptions({ mode: "aggressive" }).mode, "aggressive")
+  })
+  test("usage gated: default mati, hanya true eksplisit yang mengaktifkan", () => {
+    assert.equal(resolveOptions({}).usage, false)
+    assert.equal(resolveOptions({ usage: true }).usage, true)
+    assert.equal(resolveOptions({ usage: "true" }).usage, false)
+    assert.equal(resolveOptions({ usage: 1 }).usage, false)
+  })
+})
+
+describe("otf_usage: cacheHitRatio + formatUsageReport", () => {
+  test("rasio cache-hit dari angka tercatat; penyebut nol -> null", () => {
+    assert.equal(cacheHitRatio({ input: 250, cacheRead: 750 }), 0.75)
+    assert.equal(cacheHitRatio({ input: 0, cacheRead: 0 }), null)
+  })
+  test("laporan melabeli sumber agregat vs per-model dan persen cache-hit", () => {
+    const report = formatUsageReport("ses_x", {
+      aggregate: { input: 504026018, output: 1858329, reasoning: 1388574, cacheRead: 1591071924, cacheWrite: 0, cost: 0.12736702 },
+      perModel: [
+        { provider: "opencode", model: "muse-ember-1.1-free", calls: 5117, input: 495609205, output: 1794681, reasoning: 1318337, cacheRead: 1577688160, cacheWrite: 0, cost: 0 },
+      ],
+      assistantMessages: 5341,
+      assistantWithTokens: 5296,
+    })
+    assert.match(report, /\[agregat server session_v2\]/)
+    assert.match(report, /cache-hit.*75,9%/)
+    assert.match(report, /opencode\/muse-ember-1\.1-free — 5\.117 panggilan/)
+    assert.match(report, /bukan estimasi/)
+  })
+  test("tanpa agregat dan tanpa pesan bertokens dilaporkan apa adanya", () => {
+    const report = formatUsageReport("ses_y", { aggregate: null, perModel: [], assistantMessages: 3, assistantWithTokens: 0 })
+    assert.match(report, /tidak ditemukan di session_v2/)
+    assert.match(report, /tidak ada pesan assistant bertokens/)
   })
 })
 

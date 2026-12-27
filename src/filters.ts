@@ -17,6 +17,7 @@ export interface RawOptions {
   tailLines?: unknown
   tools?: unknown
   keepFullOutput?: unknown
+  usage?: unknown
 }
 
 export interface ResolvedOptions {
@@ -32,6 +33,8 @@ export interface ResolvedOptions {
   tools: string[]
   /** Simpan output penuh hasil kompresi ke file lokal + cantumkan pointer `otf-ref:` di footer. Default true; set false untuk perilaku lama tanpa pointer. */
   keepFullOutput: boolean
+  /** Daftarkan tool gated `otf_usage` (laporan token/cost tercatat per sesi dari opencode.db read-only). Default false — nol beban skema sesi biasa; aktifkan eksplisit {usage:true}. */
+  usage: boolean
 }
 
 export interface CompressResult {
@@ -236,6 +239,7 @@ export function resolveOptions(input?: Record<string, unknown> | null): Resolved
     tailLines: num(o.tailLines, 40, 1),
     tools: tools.length > 0 ? tools : ["shell", "bash"],
     keepFullOutput: o.keepFullOutput !== false,
+    usage: o.usage === true,
   }
 }
 

@@ -202,6 +202,18 @@ selalu atas permintaan eksplisit:
 Opsi `keepFullOutput: false` mematikan penyimpanan ini (perilaku lama:
 hanya teks terkompresi, tanpa pointer).
 
+## Laporan token tercatat: `otf_usage` (opt-in, gated)
+
+Hanya terdaftar bila opsi plugin `usage: true` diset — default mati,
+jadi sesi biasa tidak menanggung skema tambahan. `otf_usage
+{sessionID?, dbPath?}` melaporkan token/cost **tercatat** (bukan
+estimasi hemat karakter OTF) dari `opencode.db` read-only: agregat
+server per sesi (`session_v2`: input/output/reasoning/cache
+read/write/cost), rasio cache-hit `cache_read/(input+cache_read)`,
+dan rincian per model dari agregasi pesan assistant. Db/python3
+tidak tersedia atau sesi tak dikenal dilaporkan apa adanya lewat
+`ok:false`/baris penjelas — kompresi tidak pernah terganggu karenanya.
+
 ## Tool grep/glob (opt-in)
 
 Secara default hanya output tool `shell`/`bash` yang diproses. Tambahkan

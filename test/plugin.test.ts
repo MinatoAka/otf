@@ -773,3 +773,21 @@ describe("shim V1", () => {
     assert.match(kedua.output, /\[otf\] hemat/)
   })
 })
+
+describe("otf_usage gated (mock ctx)", () => {
+  test("default mati: tool tidak terdaftar, tiga tool lama tetap ada", async () => {
+    const hooks: any = await loadPlugin()
+    const tools = hooks.__tools as Map<string, any>
+    assert.equal(tools.has("otf_fetch"), true)
+    assert.equal(tools.has("otf_resume"), true)
+    assert.equal(tools.has("otf_search"), true)
+    assert.equal(tools.has("otf_usage"), false)
+  })
+  test("usage:true mendaftarkan otf_usage dengan output schema", async () => {
+    const hooks: any = await loadPlugin({ usage: true })
+    const tools = hooks.__tools as Map<string, any>
+    const def = tools.get("otf_usage")
+    assert.ok(def, "otf_usage harus terdaftar saat usage:true")
+    assert.deepEqual(def.output.required, ["ok"])
+  })
+})

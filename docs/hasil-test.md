@@ -477,3 +477,20 @@ execute kedua kali identik dengan pertama, tanpa penanda.
   skema output bertipe object.
 
 Suite: tests 78, suites 21, pass 78, fail 0 (duration_ms 6957.213696); typecheck bersih.
+
+## v0.12.0 — otf_usage gated: laporan token/cost tercatat per sesi
+
+- Tool baru `otf_usage` hanya terdaftar bila opsi plugin `usage:true`
+  (default mati, nol beban skema sesi biasa); membawa skema
+  input+output seperti tiga tool lama.
+- Sumber data: opencode.db read-only via subprocess python3 (pola
+  plugin memory) — agregat server `session_v2` + agregasi SQL per
+  model atas pesan assistant + rasio cache-hit; semua angka tercatat,
+  dilabeli per sumber, terpisah dari estimasi divisor hemat karakter.
+- Gagal membuka db/python3 atau sesi tak dikenal → `ok:false` /
+  penjelasan apa adanya (fail-open). Probe live ke db sesi aktif cocok
+  dengan agregat server (cost USD 0.127367; cache-hit 75,9%).
+- Test baru: gating opsi resolveOptions, formatter + rasio cache-hit,
+  registrasi gated di plugin (mock ctx).
+
+Suite: tests 84, suites 23, pass 84, fail 0 (duration_ms 7228.313226); typecheck bersih.
