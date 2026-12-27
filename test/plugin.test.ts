@@ -774,20 +774,28 @@ describe("shim V1", () => {
   })
 })
 
-describe("otf_usage gated (mock ctx)", () => {
-  test("default mati: tool tidak terdaftar, tiga tool lama tetap ada", async () => {
-    const hooks: any = await loadPlugin()
+describe("usage via otf_resume (mock ctx)", () => {
+  test("hanya tiga tool lama terdaftar (tanpa tool usage terpisah)", async () => {
+    const hooks: any = await loadPlugin({ usage: true })
     const tools = hooks.__tools as Map<string, any>
     assert.equal(tools.has("otf_fetch"), true)
     assert.equal(tools.has("otf_resume"), true)
     assert.equal(tools.has("otf_search"), true)
     assert.equal(tools.has("otf_usage"), false)
   })
-  test("usage:true mendaftarkan otf_usage dengan output schema", async () => {
-    const hooks: any = await loadPlugin({ usage: true })
-    const tools = hooks.__tools as Map<string, any>
-    const def = tools.get("otf_usage")
-    assert.ok(def, "otf_usage harus terdaftar saat usage:true")
-    assert.deepEqual(def.output.required, ["ok"])
+  test("resume fail-open: db tidak ada -> usageError, resume tetap ok", async () => {
+    const prev = process.env.OPENCODE_OTF_USAGE_DB
+    process.env.OPENCODE_OTF_USAGE_DB = "/nonexistent-dir/opencode.db"
+    try {
+      const hooks: any = await loadPlugin()
+      const tools = hooks.__tools as Map<string, any>
+      const res = await tools.get("otf_resume").execute({})
+      const payload = typeof res.output === "string" ? JSON.parse(res.output) : res.output
+      assert.equal(payload.ok, true)
+      assert.match(String(payload.usageError ?? ""), /tidak ditemukan/)
+    } finally {
+      if (prev === undefined) delete process.env.OPENCODE_OTF_USAGE_DB
+      else process.env.OPENCODE_OTF_USAGE_DB = prev
+    }
   })
 })

@@ -651,7 +651,30 @@ export default {
             const lines = entries.map((e) => `${e.id} (${e.bytes} B, ${e.lines} baris, ${e.mtime})`)
             const stateBlock = [`<otf_state session="${sid}" stored="${entries.length}">`, ...lines.slice(0, 20)].join("\n").slice(0, 2048)
             const b = buckets.get(sid)
-            return otfToolResult({ ok: true, sessionID: sid, stored: entries.length, entries, stateBlock, byTool: b ? topToolsOf(b) : [] })
+            // Lalu usage tercatat (fail-open): laporan token/cost dari opencode.db
+            // read-only sebagai field `usage`; gagal apa pun hanya mengisi
+            // `usageError` dan tidak pernah menggagalkan resume.
+            let usage: unknown
+            let usageError: string | undefined
+            try {
+              const r = await runUsageReport(resolveOtfDbPath(undefined, process.cwd()), sid, 15000)
+              if (r.ok && r.data) {
+                usage = { report: formatUsageReport(sid, r.data), aggregate: r.data.aggregate, perModel: r.data.perModel }
+              } else {
+                usageError = r.error ?? "usage tidak tersedia"
+              }
+            } catch (err) {
+              usageError = err instanceof Error ? err.message : String(err)
+            }
+            return otfToolResult({
+              ok: true,
+              sessionID: sid,
+              stored: entries.length,
+              entries,
+              stateBlock,
+              byTool: b ? topToolsOf(b) : [],
+              ...(usage !== undefined ? { usage } : { usageError: usageError ?? "usage tidak tersedia" }),
+            })
           },
         })
         editor.add({
@@ -684,35 +707,6 @@ export default {
             return otfToolResult({ ok: true, sessionID: sid, query, ...got })
           },
         })
-        if (options.usage) {
-          editor.add({
-            name: "otf_usage",
-            description:
-              "Report RECORDED token usage and cost for a session (server aggregate + per-model breakdown, cache-hit ratio) read-only from opencode.db. Numbers are recorded server/provider figures, not OTF char estimates. Gated: registered only when the plugin option usage:true is set.",
-            input: {
-              type: "object",
-              properties: {
-                sessionID: { type: "string", description: "Session to report (default: most recent active session)" },
-                dbPath: { type: "string", description: "Optional opencode.db path override (default: ~/.local/share/opencode/opencode.db)" },
-              },
-              additionalProperties: false,
-            },
-            output: {
-              type: "object",
-              properties: { ok: { type: "boolean" }, sessionID: { type: "string" }, error: { type: "string" } },
-              required: ["ok"],
-              additionalProperties: true,
-            },
-            options: { namespace: "otf" },
-            execute: async (input: any) => {
-              const sid = typeof input?.sessionID === "string" && input.sessionID ? input.sessionID : lastSessionId
-              const dbPath = resolveOtfDbPath(input?.dbPath, process.cwd())
-              const r = await runUsageReport(dbPath, sid)
-              if (!r.ok || !r.data) return otfToolResult({ ok: false, sessionID: sid, error: r.error ?? "laporan usage gagal" })
-              return otfToolResult({ ok: true, sessionID: sid, report: formatUsageReport(sid, r.data), aggregate: r.data.aggregate, perModel: r.data.perModel })
-            },
-          })
-        }
       })
     },
   }),

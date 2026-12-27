@@ -132,4 +132,3 @@ Semua opsi opsional; default ditunjukkan di bawah.
 | `headLines` | `60` | Baris awal yang dipertahankan saat pemotongan head+tail. |
 | `tailLines` | `40` | Baris akhir yang dipertahankan. |
 | `tools` | `["shell", "bash"]` | Nama tool yang diproses. Tambahkan `"grep"`/`"glob"` untuk ikut meringkas output kedua tool itu per file/direktori (opt-in; `read` sengaja tidak ada di daftar ini karena outputnya dipakai untuk menyusun edit). |
-| `usage` | `false` | `true` mendaftarkan tool gated `otf_usage`: laporan token/cost tercatat per sesi dari `opencode.db` read-only (agregat server + per model + cache-hit). Default mati agar skema sesi biasa nol beban tambahan. |

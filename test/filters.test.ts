@@ -29,12 +29,6 @@ describe("resolveOptions", () => {
     assert.equal(resolveOptions({ mode: "ngebut" }).mode, "safe")
     assert.equal(resolveOptions({ mode: "aggressive" }).mode, "aggressive")
   })
-  test("usage gated: default mati, hanya true eksplisit yang mengaktifkan", () => {
-    assert.equal(resolveOptions({}).usage, false)
-    assert.equal(resolveOptions({ usage: true }).usage, true)
-    assert.equal(resolveOptions({ usage: "true" }).usage, false)
-    assert.equal(resolveOptions({ usage: 1 }).usage, false)
-  })
 })
 
 describe("otf_usage: cacheHitRatio + formatUsageReport", () => {

@@ -494,3 +494,17 @@ Suite: tests 78, suites 21, pass 78, fail 0 (duration_ms 6957.213696); typecheck
   registrasi gated di plugin (mock ctx).
 
 Suite: tests 84, suites 23, pass 84, fail 0 (duration_ms 7228.313226); typecheck bersih.
+
+## v0.12.1 — usage pindah ke field otf_resume (tool gated dicabut)
+
+- Tool `otf_usage` v0.12.0 dicabut: skema tool aktif kembali 3 tool
+  (2.711 char terukur, tanpa tambahan 803 char versi gated). Alasan
+  tercatat: tool gated tetap menagih skema selalu-aktif di setiap
+  sesi selama opsi menyala.
+- Laporan usage kini field `usage` pada hasil `otf_resume` (dihitung
+  saat resume dipanggil, timeout 15 dtk, fail-open ke field
+  `usageError`); path db bisa di-override env `OPENCODE_OTF_USAGE_DB`.
+- Smoke live resume ke db sesi aktif: tiga tool terdaftar, cache-hit
+  75,9%, cost USD 0.127367.
+
+Suite: tests 83, suites 23, pass 83, fail 0 (duration_ms 6354.414476); typecheck bersih.

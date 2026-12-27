@@ -1,5 +1,5 @@
-// otf_usage (gated, default mati): laporan token/cost TERCATAT per sesi dari
-// opencode.db yang dibuka read-only. Pola akses mengikuti plugin memory
+// Field `usage` pada hasil otf_resume: laporan token/cost TERCATAT per sesi
+// dari opencode.db yang dibuka read-only. Pola akses mengikuti plugin memory
 // (subprocess python3 dengan script tertanam, agregasi SQL server-side) —
 // jalur yang terbukti hidup di runtime ini, bukan tebakan API client.
 // Semua angka di sini tercatat (agregat server / pesan assistant), bukan
@@ -64,13 +64,17 @@ export function defaultOtfDbPath(): string {
 
 export function resolveOtfDbPath(raw: unknown, cwd: string): string {
   const s = typeof raw === "string" ? raw.trim() : ""
-  if (!s) return defaultOtfDbPath()
-  return path.isAbsolute(s) ? s : path.resolve(cwd, s)
+  if (s) return path.isAbsolute(s) ? s : path.resolve(cwd, s)
+  // Override eksplisit lewat env (dipakai test agar tidak menyentuh db asli).
+  const env = process.env.OPENCODE_OTF_USAGE_DB?.trim()
+  if (env) return path.isAbsolute(env) ? env : path.resolve(cwd, env)
+  return defaultOtfDbPath()
 }
 
 export function runUsageReport(
   dbPath: string,
   sessionID: string,
+  timeoutMs = 60000,
 ): Promise<{ ok: boolean; data?: UsageData; error?: string }> {
   return new Promise((resolve) => {
     if (!fs.existsSync(dbPath)) {
@@ -86,7 +90,7 @@ export function runUsageReport(
       try {
         child.kill("SIGKILL")
       } catch {}
-    }, 60000)
+    }, timeoutMs)
     timer.unref?.()
     child.stdout?.on("data", (d: Buffer) => {
       stdout = (stdout + d.toString()).slice(-1000000)
