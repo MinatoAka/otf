@@ -22,12 +22,13 @@ export default Plugin.define({
       sessionID: "",
     })
 
-    // Label footer sengaja sesingkat mungkin — cukup `otf • safe` sebagai
-    // penanda aktif. Detail hemat ada di perintah /otf dan footer per output.
+    // Label footer sengaja sesingkat mungkin — cukup `● otf • safe` sebagai
+    // penanda aktif (glif status + kata mode, tidak warna saja). Detail hemat
+    // ada di perintah /otf dan footer per output.
     const label = () => {
       const s = stats()
-      if (!s.enabled) return "otf • off"
-      return s.compressed > 0 ? `otf • ${s.mode} (${s.compressed})` : `otf • ${s.mode}`
+      if (!s.enabled) return "○ otf • off"
+      return s.compressed > 0 ? `● otf • ${s.mode} (${s.compressed})` : `● otf • ${s.mode}`
     }
 
     // Sesi yang sedang dilihat TUI: dari route host bila bentuknya sesi,
