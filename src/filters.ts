@@ -265,6 +265,10 @@ export function disciplineNudge(command: string): string | null {
   const c = command.trim()
   if (!c) return null
   const segments = c.split(/&&|\|\||;|\|/).map((s) => s.trim()).filter(Boolean)
+  // Scan suite hanya memecah pada && dan ; — memecah pada | membuat
+  // prosa di dalam kutip/heredoc (mis. pesan commit berisi "| npm test")
+  // ikut terpotong jadi segmen dan memicu false-positive.
+  const suiteSegments = c.split(/&&|;/).map((s) => s.trim()).filter(Boolean)
   const first = segments[0] ?? ""
   const follows = /(^|\s)(-\S*f\S*|--follow)\b/.test(first) && /\b(tail|head)\b/.test(first)
   const shellReadFile =
@@ -293,12 +297,11 @@ export function disciplineNudge(command: string): string | null {
     }
     return false
   }
-  if (segments.some(isFullSuite)) {
+  if (suiteSegments.some(isFullSuite)) {
     return "△ disiplin: suite penuh lokal itu berat — pakai builder_test_cmd (ringkasan terstruktur) atau CI; lokal cukup test terarah"
   }
   return null
 }
-
 const ANSI_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-Z\\-_]/g
 
 export function stripAnsi(text: string): string {

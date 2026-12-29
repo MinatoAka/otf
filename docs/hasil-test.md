@@ -548,3 +548,17 @@ dari log CI run 52435773474); typecheck bersih (CI).
 
 Suite: tests 88, suites 24, pass 88, fail 0 (duration_ms
 8600.510466 lokal, log suite penuh); typecheck bersih.
+
+### v0.12.4 — perbaiki false-positive nudge dari prosa ber-pipe (2026-12-29)
+
+- Scan suite pada `disciplineNudge` kini hanya memecah segmen pada
+  `&&` dan `;`, bukan `|`: teks prosa di dalam kutip/heredoc/pesan
+  commit yang mengandung `| npm test` tidak lagi terpotong jadi
+  segmen dan memicu nudge keliru (teramati live pada command commit
+  rilis v0.12.3 itu sendiri). Deteksi sesudah `&&`/`;` dan segmen
+  pertama tetap tertangkap; cakupan baca-file tidak berubah.
+- Test: asersi baru pada test unit yang ada (prosa ber-`|` bersih;
+  `echo done; go test ./...` tetap tertangkap).
+
+Suite: tests 88, suites 24, pass 88, fail 0 (duration_ms
+7727.235623 lokal, log suite penuh); typecheck bersih.
