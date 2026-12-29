@@ -6,6 +6,7 @@ import {
   compressGrepOutput,
   compressShellOutput,
   disciplineNudge,
+  RepeatCommandGuard,
   extractCommand,
   isSoftTool,
   matchTool,
@@ -24,6 +25,11 @@ import { formatUsageReport, resolveOtfDbPath, runUsageReport } from "./usage.ts"
 // dikompresi setelah eksekusi (execute.after), error selalu dipertahankan.
 
 const commandsByCall = new Map<string, string>()
+
+// Penjaga loop command (anti-loop): menghitung command identik per sesi;
+// nudge hanya pada pengulangan ke-3. Bounded di dalam guard itu sendiri.
+const repeatGuard = new RepeatCommandGuard()
+const repeatKeyFor = (sessionID: string, command: string) => `${sessionID}|${command.trim().replace(/\s+/g, " ").slice(0, 500)}`
 
 // Rantai persist statistik module-level: menserialkan tulis antar
 // closure setup() dalam satu proses (setup bisa berjalan per sesi).
@@ -535,7 +541,8 @@ export default {
           res = dedupe(event.sessionID, command, text, res, event.tool)
           // Nudge disiplin adalah jalur independen dari kompresi: pola
           // shell tak-tertib ditandai walau outputnya tidak berubah.
-          const nudge = event.tool === "shell" ? disciplineNudge(command) : null
+          const repeatNudge = event.tool === "shell" ? repeatGuard.note(repeatKeyFor(sid, command)) : null
+          const nudge = event.tool === "shell" ? (disciplineNudge(command) ?? repeatNudge) : null
           if (!res.changed) {
             if (nudge) event.result = withResultText(event.result, `${text.replace(/\n*$/, "\n")}${nudge}`)
             return
@@ -764,13 +771,16 @@ export default {
             res,
             { minBytes: defaults.minBytes, minLines: defaults.minLines, enabled: false },
           )
+          const repeatNudgeV1 =
+            toolName === "shell" ? repeatGuard.note(repeatKeyFor(typeof input?.sessionID === "string" ? input.sessionID : "", command)) : null
+          const nudgeOf = (specific: string | null) => (toolName === "shell" ? (specific ?? repeatNudgeV1) : null)
           if (!res.changed) {
-            const nudgeV1 = toolName === "shell" ? disciplineNudge(command) : null
+            const nudgeV1 = nudgeOf(disciplineNudge(command))
             if (nudgeV1) output.output = `${output.output.replace(/\n*$/, "\n")}${nudgeV1}`
             return
           }
           const nearLimitV1 = defaults.maxLines > 0 && res.afterLines >= Math.ceil(defaults.maxLines * 0.9)
-          const nudgeLineV1 = toolName === "shell" ? disciplineNudge(command) : null
+          const nudgeLineV1 = nudgeOf(disciplineNudge(command))
           output.output = `${res.output}${nearLimitV1 ? `\n△ mendekati batas output (${res.afterLines}/${defaults.maxLines} baris) — output terpotong; persempit perintah/filter bila perlu` : ""}${nudgeLineV1 ? `\n${nudgeLineV1}` : ""}`
           output.metadata = {
             ...(output.metadata ?? {}),

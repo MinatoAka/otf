@@ -111,6 +111,28 @@ describe("wiring plugin V2 (mock ctx)", () => {
     assert.ok(!evOk.result.output.includes("△ disiplin"), JSON.stringify(evOk.result.output))
   })
 
+  test("guard loop: command sama ketiga kalinya dinudge, pertama-kedua tidak", async () => {
+    const hooks = await loadPlugin()
+    const cmd = "status-palsu-xyz-unique"
+    const seen: string[] = []
+    for (let i = 1; i <= 3; i++) {
+      const id = `callR${i}`
+      await hooks["execute.before"]({ tool: "shell", id, input: { command: cmd } })
+      const ev: any = {
+        tool: "shell",
+        id,
+        input: { command: cmd },
+        status: "completed",
+        result: { output: `keluaran ${i}\n` },
+      }
+      await hooks["execute.after"](ev)
+      seen.push(String(ev.result.output))
+    }
+    assert.ok(!seen[0].includes("diulang 3×"), seen[0])
+    assert.ok(!seen[1].includes("diulang 3×"), seen[1])
+    assert.match(seen[2], /diulang 3×/)
+  })
+
   test("RPC stats mencerminkan kompresi dan emit updated", async () => {
     const hooks = await loadPlugin()
     const rpc = (hooks as any).__rpc as {

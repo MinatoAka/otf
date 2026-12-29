@@ -577,3 +577,24 @@ Suite: tests 88, suites 24, pass 88, fail 0 (duration_ms
 
 Suite: tests 88, suites 24, pass 88, fail 0 (duration_ms
 8379.423799 lokal, log suite penuh); typecheck bersih.
+
+### v0.12.6 — nudge diperluas + penjaga loop command (2026-12-29)
+
+- Pola `disciplineNudge` diperluas (prioritas: baca-file → suite
+  penuh → gh mentah → tmux mentah → grep -r → rantai/cd):
+  `gh run|release …` diarahkan ke deployer_ci_*/github_release;
+  `tmux capture-pane|send-keys|new-session` ke builder_tui_*;
+  `grep|rg … -r` ke tool grep/glob; rantai `&&`/`;` atau awalan
+  `cd` ke satu-perintah-per-panggilan + workdir. Pipe output
+  (`cmd | head`) bukan rantai dan tidak ditandai.
+- Penjaga loop baru `RepeatCommandGuard`: command identik per
+  sesi dinudge tepat pada pengulangan ke-3 lalu diam (map dibatasi
+  5000 entri, dibersihkan bila lewat). Terpasang di kedua jalur
+  hook; hitungan selalu dicatat walau nudge spesifik lain menang.
+- Test baru (3): pola perluasan + guard unit (tepat ke-3), integrasi
+  plugin loop (ketiga dinudge, pertama-kedua tidak); kasus sah lama
+  `grep -rn … | head` kini memang tertandai sehingga fixture
+  diganti grep non-rekursif.
+
+Suite: tests 91, suites 24, pass 91, fail 0 (duration_ms
+13442.615828 lokal, log suite penuh detached); typecheck bersih.

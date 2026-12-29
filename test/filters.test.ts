@@ -5,6 +5,7 @@ import {
   compressGrepOutput,
   compressShellOutput,
   disciplineNudge,
+  RepeatCommandGuard,
   estimateTokens,
   extractCommand,
   isErrorLine,
@@ -84,7 +85,7 @@ describe("disciplineNudge: baca-file via shell & suite-penuh lokal", () => {
     assert.equal(disciplineNudge("cat > out.txt <<'EOF'"), null)
     assert.equal(disciplineNudge("cat file.txt > copy.txt"), null)
     assert.equal(disciplineNudge("sed -i 's/a/b/' file.txt"), null)
-    assert.equal(disciplineNudge("grep -rn TODO src | head -20"), null)
+    assert.equal(disciplineNudge("grep TODO file.txt | head -20"), null)
     assert.equal(disciplineNudge("cat | wc -l"), null)
   })
 
@@ -107,6 +108,27 @@ describe("disciplineNudge: baca-file via shell & suite-penuh lokal", () => {
     // Badan heredoc & string kutip berisi pola suite secara harfiah: bukan invocation.
     assert.equal(disciplineNudge("cat >> docs.md <<'EOF'\njalankan go test ./... sekarang\nEOF"), null)
     assert.equal(disciplineNudge("echo 'npm test itu berat'"), null)
+  })
+
+  test("pola perluasan: rantai/cd, gh mentah, tmux mentah, grep -r; pipe output bukan rantai", () => {
+    assert.match(disciplineNudge("git status --short && git log -1") ?? "", /satu perintah per panggilan/)
+    assert.match(disciplineNudge("cd /root/otf && npm run typecheck") ?? "", /satu perintah per panggilan|workdir/)
+    assert.match(disciplineNudge("gh run watch 123 --exit-status") ?? "", /deployer_ci_status/)
+    assert.match(disciplineNudge("gh release view v1.0.0") ?? "", /deployer_github_release/)
+    assert.match(disciplineNudge("tmux capture-pane -t sm -p") ?? "", /builder_tui_capture/)
+    assert.match(disciplineNudge("grep -rn TODO src --include='*.ts'") ?? "", /tool grep\/glob/)
+    assert.equal(disciplineNudge("git log --oneline | head -5"), null)
+    assert.equal(disciplineNudge("git status --short"), null)
+  })
+
+  test("RepeatCommandGuard: nudge hanya tepat pada pengulangan ke-3, lalu diam", () => {
+    const g = new RepeatCommandGuard()
+    assert.equal(g.note("s|cmd-a"), null)
+    assert.equal(g.note("s|cmd-a"), null)
+    assert.match(g.note("s|cmd-a") ?? "", /diulang 3×/)
+    assert.equal(g.note("s|cmd-a"), null)
+    assert.equal(g.note("s|cmd-b"), null)
+    assert.equal(g.note("lain|cmd-a"), null)
   })
 })
 

@@ -320,7 +320,40 @@ export function disciplineNudge(command: string): string | null {
   if (suiteSegments.some(isFullSuite)) {
     return "△ disiplin: suite penuh lokal itu berat — pakai builder_test_cmd (ringkasan terstruktur) atau CI; lokal cukup test terarah"
   }
+  if (/^gh\s+(run|release)\s/.test(first)) {
+    return "△ disiplin: status & release GitHub lewat deployer_ci_status/ci_wait dan deployer_github_release, bukan gh mentah"
+  }
+  if (/^tmux\s+(capture-pane|send-keys|new-session)\b/.test(first)) {
+    return "△ disiplin: sesi TUI lewat builder_tui_capture/keys/studio, bukan tmux mentah"
+  }
+  if (/^(grep|rg)\s/.test(first) && /\s-[a-z]*r/.test(first)) {
+    return "△ disiplin: cari isi file pakai tool grep/glob, bukan grep -r di shell"
+  }
+  const chainSegments = c.split(/&&|;/).map((s) => s.trim()).filter(Boolean)
+  if (/^cd\s/.test(first) || chainSegments.length > 1) {
+    return "△ disiplin: satu perintah per panggilan shell — pisahkan panggilan dan pakai parameter workdir, bukan cd && … && …"
+  }
   return null
+}
+
+/**
+ * Penjaga loop command: mencatat command identik per sesi dan
+ * memicu nudge tepat pada pengulangan ke-3 (setelah itu diam —
+ * penanda dedupe output yang ada yang bekerja). Bounded: map
+ * dibersihkan bila melewati cap agar tidak tumbuh tanpa batas.
+ */
+export class RepeatCommandGuard {
+  private counts = new Map<string, number>()
+  private readonly cap: number
+  constructor(cap = 5000) {
+    this.cap = cap
+  }
+  note(key: string): string | null {
+    if (this.counts.size > this.cap) this.counts.clear()
+    const n = (this.counts.get(key) ?? 0) + 1
+    this.counts.set(key, n)
+    return n === 3 ? "△ disiplin: perintah yang sama diulang 3× — indikasi loop manual; pakai tool terstruktur (builder_test_cmd/builder_bench_cmd) atau ubah pendekatan" : null
+  }
 }
 const ANSI_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-Z\\-_]/g
 
