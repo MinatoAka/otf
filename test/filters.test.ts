@@ -104,6 +104,9 @@ describe("disciplineNudge: baca-file via shell & suite-penuh lokal", () => {
     // Prosa dalam kutip yang mengandung "|" tidak boleh jadi segmen suite.
     assert.equal(disciplineNudge('git commit -m "catatan | npm test dulu ya"'), null)
     assert.match(disciplineNudge("echo done; go test ./...") ?? "", /suite penuh lokal/)
+    // Badan heredoc & string kutip berisi pola suite secara harfiah: bukan invocation.
+    assert.equal(disciplineNudge("cat >> docs.md <<'EOF'\njalankan go test ./... sekarang\nEOF"), null)
+    assert.equal(disciplineNudge("echo 'npm test itu berat'"), null)
   })
 })
 

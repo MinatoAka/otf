@@ -261,8 +261,28 @@ export function extractCommand(input: unknown): string {
 //  - suite penuh lokal: segmen mana pun `go test ./...` (tanpa -run),
 //    `npm|pnpm|yarn|bun test`, `pytest`/`cargo test` polos tanpa target.
 // Bentuk terarah (path/filter/nama test eksplisit) tidak ditandai.
+// Buang badan heredoc dan isi kutip sebelum pemindaian pola: teks
+// dokumentasi/pesan commit yang memuat pola suite secara harfiah
+// (mis. menulis tentang `go test ./...` di dalam heredoc) bukan
+// invocation command dan tidak boleh memicu nudge.
+function stripForScan(c: string): string {
+  const lines = c.split("\n")
+  const out: string[] = []
+  let delim: string | null = null
+  for (const line of lines) {
+    if (delim) {
+      if (line.trim() === delim) delim = null
+      continue
+    }
+    const m = line.match(/<<-?\s*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?/)
+    if (m) delim = m[1]
+    out.push(line)
+  }
+  return out.join("\n").replace(/'[^'\n]*'|"[^"\n]*"/g, "''")
+}
+
 export function disciplineNudge(command: string): string | null {
-  const c = command.trim()
+  const c = stripForScan(command.trim())
   if (!c) return null
   const segments = c.split(/&&|\|\||;|\|/).map((s) => s.trim()).filter(Boolean)
   // Scan suite hanya memecah pada && dan ; — memecah pada | membuat

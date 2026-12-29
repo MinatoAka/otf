@@ -562,3 +562,18 @@ Suite: tests 88, suites 24, pass 88, fail 0 (duration_ms
 
 Suite: tests 88, suites 24, pass 88, fail 0 (duration_ms
 7727.235623 lokal, log suite penuh); typecheck bersih.
+
+### v0.12.5 — nudge abaikan badan heredoc & isi kutip (2026-12-29)
+
+- `disciplineNudge` kini memindai command setelah badan heredoc
+  dibuang dan isi kutip tunggal/ganda diganti placeholder: pola
+  suite/read yang muncul harfiah di dalam teks dokumentasi, pesan
+  commit, atau heredoc bukan invocation dan tidak lagi memicu
+  false-positive (sisa kasus v0.12.4, teramati live saat menulis
+  entri docs rilis itu sendiri). Invocation asli tidak terpengaruh:
+  `sed -n '<rentang>p'` tetap tertandai lewat cabang `-n`-nya.
+- Test: dua asersi baru (heredoc berisi `go test ./...` bersih;
+  `echo 'npm test itu berat'` bersih).
+
+Suite: tests 88, suites 24, pass 88, fail 0 (duration_ms
+8379.423799 lokal, log suite penuh); typecheck bersih.
