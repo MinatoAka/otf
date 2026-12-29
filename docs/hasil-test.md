@@ -508,3 +508,19 @@ Suite: tests 84, suites 23, pass 84, fail 0 (duration_ms 7228.313226); typecheck
   75,9%, cost USD 0.127367.
 
 Suite: tests 83, suites 23, pass 83, fail 0 (duration_ms 6354.414476); typecheck bersih.
+
+## v0.12.2 — label estimasi token + peringatan anggaran baris
+
+- Metadata kompresi pada kedua jalur (execute.after + shim V1) kini
+  membawa `tokenSource: "estimated"`: `beforeTokens`/`afterTokens`
+  adalah keluaran estimator lokal (~3 char/token), bukan angka
+  terukur provider — angka terukur tetap hanya dari `usage`
+  (`otf_resume`, opencode.db).
+- Peringatan anggaran terlihat: hasil kompresi yang barisnya
+  ≥90% `maxLines` ditandai `△ mendekati batas output (x/y baris)`
+  pada output + `budgetNearLimit: true` di metadata.
+- Test baru: peringatan anggaran (maxLines 100 → △ + metadata)
+  dan asersi `tokenSource`/`budgetNearLimit` pada jalur dedupe.
+
+Suite: tests 84, suites 23, pass 84, fail 0 (duration_ms 696.866826
+dari log CI run 52435773474); typecheck bersih (CI).
