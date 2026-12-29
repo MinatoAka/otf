@@ -85,6 +85,32 @@ describe("wiring plugin V2 (mock ctx)", () => {
     assert.ok(event.result.output.length < raw.length)
   })
 
+  test("nudge disiplin menempel walau output kecil tidak terkompresi; command tertib tidak dinudge", async () => {
+    const hooks = await loadPlugin()
+    await hooks["execute.before"]({ tool: "shell", id: "callN1", input: { command: "cat notes.txt" } })
+    const evicted: any = {
+      tool: "shell",
+      id: "callN1",
+      input: { command: "cat notes.txt" },
+      status: "completed",
+      result: { output: "isi kecil\nbaris kedua\n" },
+    }
+    await hooks["execute.after"](evicted)
+    assert.match(evicted.result.output, /isi kecil/)
+    assert.match(evicted.result.output, /△ disiplin: baca file pakai tool read/)
+
+    await hooks["execute.before"]({ tool: "shell", id: "callN2", input: { command: "ls" } })
+    const evOk: any = {
+      tool: "shell",
+      id: "callN2",
+      input: { command: "ls" },
+      status: "completed",
+      result: { output: "satu\n" },
+    }
+    await hooks["execute.after"](evOk)
+    assert.ok(!evOk.result.output.includes("△ disiplin"), JSON.stringify(evOk.result.output))
+  })
+
   test("RPC stats mencerminkan kompresi dan emit updated", async () => {
     const hooks = await loadPlugin()
     const rpc = (hooks as any).__rpc as {

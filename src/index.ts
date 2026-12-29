@@ -5,6 +5,7 @@ import {
   compressGlobOutput,
   compressGrepOutput,
   compressShellOutput,
+  disciplineNudge,
   extractCommand,
   isSoftTool,
   matchTool,
@@ -532,7 +533,13 @@ export default {
                     compressShellOutput(command, text, softOptions(ctx.options as Record<string, unknown>), "completed")
                   : compressShellOutput(command, text, ctx.options as Record<string, unknown>, "completed")
           res = dedupe(event.sessionID, command, text, res, event.tool)
-          if (!res.changed) return
+          // Nudge disiplin adalah jalur independen dari kompresi: pola
+          // shell tak-tertib ditandai walau outputnya tidak berubah.
+          const nudge = event.tool === "shell" ? disciplineNudge(command) : null
+          if (!res.changed) {
+            if (nudge) event.result = withResultText(event.result, `${text.replace(/\n*$/, "\n")}${nudge}`)
+            return
+          }
 
           // Simpan output penuh SEBELUM kompresi untuk ditarik ulang
           // eksplisit via otf_fetch — tidak pernah didorong ke konteks
@@ -557,8 +564,8 @@ export default {
             ? `\n△ mendekati batas output (${res.afterLines}/${options.maxLines} baris) — ambil jendela selebihnya via otf_fetch bila perlu`
             : ""
           const withRef = refId
-            ? `${res.output}${warnLine}\n[otf-ref:${refId}] output penuh ${refLines ?? res.beforeLines} baris tersimpan lokal — ambil jendela barisnya dengan otf_fetch {id:"${refId}", fromLine} bila perlu`
-            : `${res.output}${warnLine}`
+            ? `${res.output}${warnLine}${nudge ? `\n${nudge}` : ""}\n[otf-ref:${refId}] output penuh ${refLines ?? res.beforeLines} baris tersimpan lokal — ambil jendela barisnya dengan otf_fetch {id:"${refId}", fromLine} bila perlu`
+            : `${res.output}${warnLine}${nudge ? `\n${nudge}` : ""}`
           const next = withResultText(event.result, withRef)
           const prevMeta =
             event.result && typeof event.result === "object" && "metadata" in event.result
@@ -575,6 +582,7 @@ export default {
               afterTokens: res.afterTokens,
               tokenSource: "estimated",
               budgetNearLimit: nearLimit,
+              ...(nudge ? { disciplineNudge: true } : {}),
               ...(refId ? { refId, refLines: refLines ?? res.beforeLines } : {}),
             },
           }
@@ -756,11 +764,14 @@ export default {
             res,
             { minBytes: defaults.minBytes, minLines: defaults.minLines, enabled: false },
           )
-          if (!res.changed) return
+          if (!res.changed) {
+            const nudgeV1 = toolName === "shell" ? disciplineNudge(command) : null
+            if (nudgeV1) output.output = `${output.output.replace(/\n*$/, "\n")}${nudgeV1}`
+            return
+          }
           const nearLimitV1 = defaults.maxLines > 0 && res.afterLines >= Math.ceil(defaults.maxLines * 0.9)
-          output.output = nearLimitV1
-            ? `${res.output}\n△ mendekati batas output (${res.afterLines}/${defaults.maxLines} baris) — output terpotong; persempit perintah/filter bila perlu`
-            : res.output
+          const nudgeLineV1 = toolName === "shell" ? disciplineNudge(command) : null
+          output.output = `${res.output}${nearLimitV1 ? `\n△ mendekati batas output (${res.afterLines}/${defaults.maxLines} baris) — output terpotong; persempit perintah/filter bila perlu` : ""}${nudgeLineV1 ? `\n${nudgeLineV1}` : ""}`
           output.metadata = {
             ...(output.metadata ?? {}),
             otf: {
@@ -772,6 +783,7 @@ export default {
               afterTokens: res.afterTokens,
               tokenSource: "estimated",
               budgetNearLimit: nearLimitV1,
+              ...(nudgeLineV1 ? { disciplineNudge: true } : {}),
             },
           }
         } catch (err) {

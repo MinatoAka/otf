@@ -251,6 +251,54 @@ export function extractCommand(input: unknown): string {
   return ""
 }
 
+// Nudge disiplin tool (advisory — tidak pernah memblokir atau mengubah
+// command): pola shell yang punya padanan tool khusus, supaya model
+// diarahkan ke jalur terstruktur tepat setelah mengambil jalan pintas.
+// Dua keluarga pola, sengaja sempit:
+//  - baca file via shell: segmen pertama `cat|head|tail <file>` (tanpa
+//    redirect tulis, heredoc, atau -f/--follow yang memang tak tergantikan
+//    read) atau `sed` cetak-rentang tanpa -i;
+//  - suite penuh lokal: segmen mana pun `go test ./...` (tanpa -run),
+//    `npm|pnpm|yarn|bun test`, `pytest`/`cargo test` polos tanpa target.
+// Bentuk terarah (path/filter/nama test eksplisit) tidak ditandai.
+export function disciplineNudge(command: string): string | null {
+  const c = command.trim()
+  if (!c) return null
+  const segments = c.split(/&&|\|\||;|\|/).map((s) => s.trim()).filter(Boolean)
+  const first = segments[0] ?? ""
+  const follows = /(^|\s)(-\S*f\S*|--follow)\b/.test(first) && /\b(tail|head)\b/.test(first)
+  const shellReadFile =
+    /^(cat|head|tail)\s+(?:-\S+\s+)*[^\s-]/.test(first) &&
+    !first.includes(">") &&
+    !first.includes("<<") &&
+    !follows
+  const sedPrint =
+    /^sed\s/.test(first) &&
+    !/(^|\s)-i(\s|$)/.test(first) &&
+    !first.includes(">") &&
+    (/(^|\s)-n\b/.test(first) || /['"][^'"]*\bp['"]/.test(first) || /(^|\s)-print\b/.test(first))
+  if (shellReadFile || sedPrint) {
+    return "△ disiplin: baca file pakai tool read, bukan cat/sed — outputnya terkompresi & konsisten"
+  }
+  const isFullSuite = (seg: string): boolean => {
+    if (/^go\s+test\b/.test(seg)) return seg.includes("...") && !/(^|\s)-run\b/.test(seg)
+    if (/^(npm|pnpm|yarn|bun)\s+(run\s+)?test\b/.test(seg)) return true
+    if (/^pytest\b/.test(seg)) {
+      const rest = seg.slice("pytest".length).trim().split(/\s+/).filter(Boolean)
+      return !rest.some((t) => !t.startsWith("-"))
+    }
+    if (/^cargo\s+test\b/.test(seg)) {
+      const rest = seg.replace(/^cargo\s+test\b/, "").trim().split(/\s+/).filter(Boolean)
+      return !rest.some((t) => t !== "--" && !t.startsWith("-"))
+    }
+    return false
+  }
+  if (segments.some(isFullSuite)) {
+    return "△ disiplin: suite penuh lokal itu berat — pakai builder_test_cmd (ringkasan terstruktur) atau CI; lokal cukup test terarah"
+  }
+  return null
+}
+
 const ANSI_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-Z\\-_]/g
 
 export function stripAnsi(text: string): string {

@@ -4,6 +4,7 @@ import {
   compressGlobOutput,
   compressGrepOutput,
   compressShellOutput,
+  disciplineNudge,
   estimateTokens,
   extractCommand,
   isErrorLine,
@@ -67,6 +68,39 @@ describe("stripAnsi & extractCommand", () => {
     assert.equal(extractCommand({ cmd: "pwd" }), "pwd")
     assert.equal(extractCommand({ workdir: "/x" }), "")
     assert.equal(extractCommand(undefined), "")
+  })
+})
+
+describe("disciplineNudge: baca-file via shell & suite-penuh lokal", () => {
+  test("baca file via cat/head/tail/sed-print ditandai", () => {
+    assert.match(disciplineNudge("cat src/index.ts") ?? "", /baca file pakai tool read/)
+    assert.match(disciplineNudge("head -20 log.txt") ?? "", /baca file pakai tool read/)
+    assert.match(disciplineNudge("tail -n 5 app.log") ?? "", /baca file pakai tool read/)
+    assert.match(disciplineNudge("sed -n '1,40p' src/main.go") ?? "", /baca file pakai tool read/)
+  })
+
+  test("bentuk sah tidak ditandai: tail -f, heredoc, redirect tulis, sed -i, filter pipeline", () => {
+    assert.equal(disciplineNudge("tail -f app.log"), null)
+    assert.equal(disciplineNudge("cat > out.txt <<'EOF'"), null)
+    assert.equal(disciplineNudge("cat file.txt > copy.txt"), null)
+    assert.equal(disciplineNudge("sed -i 's/a/b/' file.txt"), null)
+    assert.equal(disciplineNudge("grep -rn TODO src | head -20"), null)
+    assert.equal(disciplineNudge("cat | wc -l"), null)
+  })
+
+  test("suite penuh lokal ditandai, bentuk terarah tidak", () => {
+    assert.match(disciplineNudge("go test ./...") ?? "", /suite penuh lokal/)
+    assert.match(disciplineNudge("go vet ./... && go test ./... -count=1") ?? "", /suite penuh lokal/)
+    assert.match(disciplineNudge("npm test") ?? "", /suite penuh lokal/)
+    assert.match(disciplineNudge("pytest -q") ?? "", /suite penuh lokal/)
+    assert.match(disciplineNudge("cargo test") ?? "", /suite penuh lokal/)
+    assert.equal(disciplineNudge("go test ./internal/foo/ -run TestBar"), null)
+    assert.equal(disciplineNudge("go test -run TestParse ./..."), null)
+    assert.equal(disciplineNudge("pytest tests/test_api.py -q"), null)
+    assert.equal(disciplineNudge("cargo test parse_config"), null)
+    assert.equal(disciplineNudge("npm run build"), null)
+    assert.equal(disciplineNudge("ls -la"), null)
+    assert.equal(disciplineNudge(""), null)
   })
 })
 

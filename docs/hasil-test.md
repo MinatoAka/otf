@@ -524,3 +524,27 @@ Suite: tests 83, suites 23, pass 83, fail 0 (duration_ms 6354.414476); typecheck
 
 Suite: tests 84, suites 23, pass 84, fail 0 (duration_ms 696.866826
 dari log CI run 52435773474); typecheck bersih (CI).
+
+### v0.12.3 — nudge disiplin tool (△ disiplin) (2026-12-29)
+
+- Helper murni `disciplineNudge(command)` di `src/filters.ts`: pola
+  shell yang punya padanan tool khusus ditandai satu baris advisory
+  pada outputnya sendiri di kedua jalur hook (V2 `execute.after` +
+  V1 `tool.execute.after`), termasuk saat output tidak terkompresi
+  (`!res.changed`) — metadata `disciplineNudge: true` pada jalur
+  terkompresi. Tidak pernah memblokir/mengubah command.
+  - Baca file via shell: segmen pertama `cat|head|tail <file>`
+    (tanpa redirect tulis/heredoc/`-f`/`--follow`) atau `sed`
+    cetak-rentang tanpa `-i` -> diarahkan ke tool `read`.
+  - Suite penuh lokal: segmen mana pun `go test ...` tanpa `-run`,
+    `npm|pnpm|yarn|bun test`, `pytest`/`cargo test` polos tanpa
+    target -> diarahkan ke `builder_test_cmd`/CI.
+  - Bentuk terarah (path/filter/nama test) dan pengecualian sah
+    tidak ditandai. Terverifikasi live: nudge terpicu pada
+    pemakaian `sed`/`npm test` sesi berjalan sendiri.
+- Test baru (4): 3 unit `disciplineNudge` (pola kena, pengecualian
+  sah bersih, suite vs terarah) + 1 integrasi plugin (nudge menempel
+  pada output kecil tak terkompresi; command tertib bersih).
+
+Suite: tests 88, suites 24, pass 88, fail 0 (duration_ms
+8600.510466 lokal, log suite penuh); typecheck bersih.
