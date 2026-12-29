@@ -634,12 +634,26 @@ describe("optimasi: dedupe sesi + grep opt-in", () => {
     assert.match(second.output, /output identik dengan panggilan/)
     assert.equal(second.metadata.otf.reason, "session-dedupe")
     assert.ok(second.metadata.otf.beforeTokens > second.metadata.otf.afterTokens)
+    // Token metadata adalah estimasi estimator lokal, bukan angka terukur provider.
+    assert.equal(second.metadata.otf.tokenSource, "estimated")
+    assert.equal(typeof second.metadata.otf.budgetNearLimit, "boolean")
 
     assert.equal(typeof hooks["compaction"], "function")
     await hooks["compaction"]({})
     const third = await runOnce("d3")
     assert.match(third.output, /hemat/)
     assert.notEqual(third.metadata.otf.reason, "session-dedupe")
+  })
+
+  test("peringatan anggaran: hasil kompresi mendekati maxLines ditandai △ + metadata", async () => {
+    const hooks = await loadPlugin({ maxLines: 100 })
+    const raw = Array.from({ length: 300 }, (_, i) => `baris-anggaran-${i}`).join("\n")
+    await hooks["execute.before"]({ tool: "shell", id: "b1", input: { command: "seq 1 300" } })
+    const event: any = { tool: "shell", id: "b1", input: { command: "seq 1 300" }, status: "completed", result: { output: raw, metadata: {} } }
+    await hooks["execute.after"](event)
+    assert.match(event.result.output, /△ mendekati batas output/)
+    assert.equal(event.result.metadata.otf.budgetNearLimit, true)
+    assert.equal(event.result.metadata.otf.tokenSource, "estimated")
   })
 
   test("dedupe tidak berlaku untuk tool execute (hasil query Code Mode tidak disembunyikan di balik penanda)", async () => {

@@ -552,9 +552,13 @@ export default {
           const bucket = recordCompression(sid, event.tool, res)
           notifyStats(bucket)
 
+          const nearLimit = options.maxLines > 0 && res.afterLines >= Math.ceil(options.maxLines * 0.9)
+          const warnLine = nearLimit
+            ? `\n△ mendekati batas output (${res.afterLines}/${options.maxLines} baris) — ambil jendela selebihnya via otf_fetch bila perlu`
+            : ""
           const withRef = refId
-            ? `${res.output}\n[otf-ref:${refId}] output penuh ${refLines ?? res.beforeLines} baris tersimpan lokal — ambil jendela barisnya dengan otf_fetch {id:"${refId}", fromLine} bila perlu`
-            : res.output
+            ? `${res.output}${warnLine}\n[otf-ref:${refId}] output penuh ${refLines ?? res.beforeLines} baris tersimpan lokal — ambil jendela barisnya dengan otf_fetch {id:"${refId}", fromLine} bila perlu`
+            : `${res.output}${warnLine}`
           const next = withResultText(event.result, withRef)
           const prevMeta =
             event.result && typeof event.result === "object" && "metadata" in event.result
@@ -569,6 +573,8 @@ export default {
               savedPercent: res.savedPercent,
               beforeTokens: res.beforeTokens,
               afterTokens: res.afterTokens,
+              tokenSource: "estimated",
+              budgetNearLimit: nearLimit,
               ...(refId ? { refId, refLines: refLines ?? res.beforeLines } : {}),
             },
           }
@@ -751,7 +757,10 @@ export default {
             { minBytes: defaults.minBytes, minLines: defaults.minLines, enabled: false },
           )
           if (!res.changed) return
-          output.output = res.output
+          const nearLimitV1 = defaults.maxLines > 0 && res.afterLines >= Math.ceil(defaults.maxLines * 0.9)
+          output.output = nearLimitV1
+            ? `${res.output}\n△ mendekati batas output (${res.afterLines}/${defaults.maxLines} baris) — output terpotong; persempit perintah/filter bila perlu`
+            : res.output
           output.metadata = {
             ...(output.metadata ?? {}),
             otf: {
@@ -761,6 +770,8 @@ export default {
               savedPercent: res.savedPercent,
               beforeTokens: res.beforeTokens,
               afterTokens: res.afterTokens,
+              tokenSource: "estimated",
+              budgetNearLimit: nearLimitV1,
             },
           }
         } catch (err) {
