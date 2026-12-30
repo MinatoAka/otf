@@ -307,6 +307,10 @@ export function disciplineNudge(command: string): string | null {
   const isFullSuite = (seg: string): boolean => {
     if (/^go\s+test\b/.test(seg)) return seg.includes("...") && !/(^|\s)-run\b/.test(seg)
     if (/^(npm|pnpm|yarn|bun)\s+(run\s+)?test\b/.test(seg)) return true
+    if (/^v\s+(?:-\S+\s+)*test\b/.test(seg)) {
+      const rest = seg.replace(/^v\s+(?:-\S+\s+)*test\b/, "").trim().split(/\s+/).filter(Boolean)
+      return !rest.some((t) => !t.startsWith("-"))
+    }
     if (/^pytest\b/.test(seg)) {
       const rest = seg.slice("pytest".length).trim().split(/\s+/).filter(Boolean)
       return !rest.some((t) => !t.startsWith("-"))
@@ -464,6 +468,33 @@ function compressGoTest(lines: string[]): SpecificResult | null {
   if (failed && okPkgs.length > 0 && okPkgs.length <= 15) out.push(`paket ok: ${okPkgs.join(", ")}`)
   out.push(...kept)
   return { lines: out, reason: "go-test" }
+}
+
+// ---------------------------------------------------------------------------
+// v test
+// ---------------------------------------------------------------------------
+
+function compressVTest(lines: string[]): SpecificResult | null {
+  let okCount = 0
+  let droppedHeaders = 0
+  const kept: string[] = []
+  for (const line of lines) {
+    const t = line.trim()
+    if (/^ok\s+\S+/.test(t) && !/FAIL|error/i.test(t)) {
+      okCount++
+      continue
+    }
+    if (/^----.*----$/.test(t) || /^Testing\.\.\./.test(t)) {
+      droppedHeaders++
+      continue
+    }
+    if (t.length === 0) continue
+    kept.push(line)
+  }
+  if (okCount === 0 && droppedHeaders === 0) return null
+  const failed = kept.some((l) => /\bFAIL\b/.test(l) || isErrorLine(l))
+  const header = `${failed ? "✗" : "✓"} v test — ${okCount} modul ok`
+  return { lines: [header, ...kept], reason: "v-test" }
 }
 
 // ---------------------------------------------------------------------------
@@ -1517,6 +1548,7 @@ export function classifySegment(rawSeg: string): string {
   if (new RegExp(String.raw`\bgit\s+${GIT_OPTS}diff\b`).test(c)) return "git-diff"
   if (new RegExp(String.raw`\bgit\s+${GIT_OPTS}show\b`).test(c)) return "git-log"
   if (/\bgo\s+test\b/.test(c)) return "go-test"
+  if (/\bv\s+(?:-\S+\s+)*test\b/.test(c)) return "v-test"
   if (/\bcargo\s+test\b/.test(c)) return "cargo-test"
   if (/\bcargo\s+bench\b/.test(c)) return "cargo-bench"
   if (/\bcargo\s+(build|clippy|check)\b/.test(c)) return "cargo-build"
@@ -1530,7 +1562,7 @@ export function classifySegment(rawSeg: string): string {
   if (/\b(jest|vitest|mocha)\b/.test(c) || /\bbun\s+test\b/.test(c) || /\bdeno\s+test\b/.test(c)) return "node-test"
   if (/\b(?:npm|pnpm|yarn)\s+(?:run\s+)?test\b/.test(c)) return "node-test"
   // Alt `go vet` di cabang ini mati (sudah ditangani di atas) — sisakan build saja (OTF-8).
-  if (/\bgo\s+build\b/.test(c) || /\btsc\b/.test(c)) return "build"
+  if (/\bgo\s+build\b/.test(c) || /\btsc\b/.test(c) || /\bv\s+(?:-\S+\s+)*(?:build|vet|check)\b/.test(c)) return "build"
   if (/\b(?:npm|pnpm|yarn|bun)\s+.*\b(build|test)\b/.test(c) || /\bmake\b/.test(c)) return "build"
   return "generic"
 }
@@ -1619,7 +1651,7 @@ export function compressShellOutput(
     lines.some((l) => /exit code[:\s]*[1-9]\d*/i.test(l)) ||
     (kind === "go-vet"
       ? lines.some((l) => /\.go:\d+/.test(l))
-      : kind !== "go-test" && kind !== "cargo-test" && kind !== "node-test" && kind !== "pytest" && lines.some((l) => isErrorLine(l)))
+      : kind !== "go-test" && kind !== "v-test" && kind !== "cargo-test" && kind !== "node-test" && kind !== "pytest" && lines.some((l) => isErrorLine(l)))
 
   const candidate = lines.length >= opts.minLines || text.length >= opts.minBytes
 
@@ -1639,6 +1671,9 @@ export function compressShellOutput(
   if (!specific) switch (kind) {
     case "go-test":
       specific = compressGoTest(lines)
+      break
+    case "v-test":
+      specific = compressVTest(lines)
       break
     case "cargo-test":
       specific = compressCargoTest(lines)

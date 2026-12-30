@@ -598,3 +598,17 @@ Suite: tests 88, suites 24, pass 88, fail 0 (duration_ms
 
 Suite: tests 91, suites 24, pass 91, fail 0 (duration_ms
 13442.615828 lokal, log suite penuh detached); typecheck bersih.
+
+### v0.12.7 — klasifikasi v test + nudge suite V (2026-12-30)
+
+- `classifySegment` mengenal `v test` → kind baru `v-test` dengan
+  kompresor khusus meniru pola go/cargo: baris modul `ok`
+  diringkas ke header, baris FAIL/error dan ringkasan akhir
+  dipertahankan. `v build|vet|check` masuk kind `build` yang ada.
+  Echo berisi frasa "v test" dalam kutip tetap generic.
+- Nudge disiplin kini juga menandai `v test` polos (tanpa path
+  target) sebagai suite penuh lokal; `v test <path>` terarah
+  tidak ditandai.
+
+Suite: tests 94, suites 25, pass 94, fail 0 (duration_ms
+8857.805049 lokal, log suite penuh detached); typecheck bersih.

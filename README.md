@@ -75,7 +75,7 @@ otf/
 │   ├── usage.ts               Laporan token tercatat untuk field usage otf_resume: agregat session_v2 + per-model dari opencode.db read-only
 │   ├── rpc.ts                 Kontrak RPC statistik sesi untuk TUI part
 │   └── tui.tsx                Penanda footer, toast, dan perintah /otf
-├── test/                      91 test: filters.test.ts + plugin.test.ts (mock ctx V2/V1)
+├── test/                      94 test: filters.test.ts + plugin.test.ts (mock ctx V2/V1)
 ├── install.sh                 Installer curl | sh
 ├── package.json
 └── README.md                  File ini

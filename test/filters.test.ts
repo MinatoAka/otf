@@ -95,6 +95,8 @@ describe("disciplineNudge: baca-file via shell & suite-penuh lokal", () => {
     assert.match(disciplineNudge("npm test") ?? "", /suite penuh lokal/)
     assert.match(disciplineNudge("pytest -q") ?? "", /suite penuh lokal/)
     assert.match(disciplineNudge("cargo test") ?? "", /suite penuh lokal/)
+    assert.match(disciplineNudge("v test") ?? "", /suite penuh lokal/)
+    assert.equal(disciplineNudge("v test vtui/"), null)
     assert.equal(disciplineNudge("go test ./internal/foo/ -run TestBar"), null)
     assert.equal(disciplineNudge("go test -run TestParse ./..."), null)
     assert.equal(disciplineNudge("pytest tests/test_api.py -q"), null)
@@ -183,6 +185,40 @@ describe("go test", () => {
     assert.match(r.output, /main_test\.go:10: ketemu bug/)
     assert.match(r.output, /--- FAIL: TestGagal/)
     assert.doesNotMatch(r.output, /--- PASS/)
+  })
+})
+
+describe("v test", () => {
+  const opts = { minLines: 5, minBytes: 100 }
+  test("modul ok diringkas, FAIL & error dipertahankan", () => {
+    const raw = [
+      "---- Testing... ----",
+      "ok    vtui 0.012s",
+      "ok    vtui/render 0.003s",
+      "FAIL  vtui/app 0.010s",
+      "app.v:12:3: error: sesuatu rusak di sini",
+      "---- Summary ----",
+      "1 failed, 2 passed",
+    ].join("\n")
+    const r = compressShellOutput("v test", raw, opts, "completed")
+    assert.equal(r.reason, "v-test")
+    assert.match(r.output, /✗ v test — 2 modul ok/)
+    assert.match(r.output, /2 modul ok/)
+    assert.match(r.output, /app\.v:12:3: error/)
+    assert.ok(r.output.length < raw.length)
+  })
+
+  test("semua lulus: header centang tanpa badan", () => {
+    const raw = ["---- Testing... ----", "ok    vtui 0.012s", "ok    vtui/render 0.003s"].join("\n")
+    const r = compressShellOutput("v test vtui/", raw, opts, "completed")
+    assert.equal(r.reason, "v-test")
+    assert.match(r.output, /✓ v test — 2 modul ok/)
+  })
+
+  test("echo berisi frasa v test tidak terklasifikasi v-test", () => {
+    const raw = Array.from({ length: 20 }, (_, i) => `baris ${i}`).join("\n")
+    const r = compressShellOutput('echo "v test akan jalan nanti"', raw, opts, "completed")
+    assert.notEqual(r.reason, "v-test")
   })
 })
 
