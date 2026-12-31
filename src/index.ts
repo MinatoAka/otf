@@ -26,10 +26,18 @@ import { formatUsageReport, resolveOtfDbPath, runUsageReport } from "./usage.ts"
 
 const commandsByCall = new Map<string, string>()
 
-// Penjaga loop command (anti-loop): menghitung command identik per sesi;
-// nudge hanya pada pengulangan ke-3. Bounded di dalam guard itu sendiri.
+// Penjaga loop command (anti-loop): menghitung command identik per
+// sesi DAN per workdir; nudge hanya pada pengulangan ke-3. Per-workdir
+// penting: perintah gerbang yang sah (mis. `npm run typecheck`)
+// dijalankan ulang di repo berbeda bukan loop manual. Bounded di
+// dalam guard itu sendiri.
 const repeatGuard = new RepeatCommandGuard()
-const repeatKeyFor = (sessionID: string, command: string) => `${sessionID}|${command.trim().replace(/\s+/g, " ").slice(0, 500)}`
+const workdirOf = (input: any): string => {
+  const wd = typeof input?.workdir === "string" ? input.workdir : typeof input?.cwd === "string" ? input.cwd : ""
+  return wd.trim()
+}
+const repeatKeyFor = (sessionID: string, command: string, workdir = "") =>
+  `${sessionID}|${workdir}|${command.trim().replace(/\s+/g, " ").slice(0, 500)}`
 
 // Rantai persist statistik module-level: menserialkan tulis antar
 // closure setup() dalam satu proses (setup bisa berjalan per sesi).
@@ -541,7 +549,7 @@ export default {
           res = dedupe(event.sessionID, command, text, res, event.tool)
           // Nudge disiplin adalah jalur independen dari kompresi: pola
           // shell tak-tertib ditandai walau outputnya tidak berubah.
-          const repeatNudge = event.tool === "shell" ? repeatGuard.note(repeatKeyFor(sid, command)) : null
+          const repeatNudge = event.tool === "shell" ? repeatGuard.note(repeatKeyFor(sid, command, workdirOf(event.input))) : null
           const nudge = event.tool === "shell" ? (disciplineNudge(command) ?? repeatNudge) : null
           if (!res.changed) {
             if (nudge) event.result = withResultText(event.result, `${text.replace(/\n*$/, "\n")}${nudge}`)
@@ -772,7 +780,9 @@ export default {
             { minBytes: defaults.minBytes, minLines: defaults.minLines, enabled: false },
           )
           const repeatNudgeV1 =
-            toolName === "shell" ? repeatGuard.note(repeatKeyFor(typeof input?.sessionID === "string" ? input.sessionID : "", command)) : null
+            toolName === "shell"
+              ? repeatGuard.note(repeatKeyFor(typeof input?.sessionID === "string" ? input.sessionID : "", command, workdirOf(output?.args) || workdirOf(input)))
+              : null
           const nudgeOf = (specific: string | null) => (toolName === "shell" ? (specific ?? repeatNudgeV1) : null)
           if (!res.changed) {
             const nudgeV1 = nudgeOf(disciplineNudge(command))

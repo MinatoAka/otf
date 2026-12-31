@@ -23,6 +23,8 @@ jobs:
       - working-directory: src-checkout
         run: npm ci
       - working-directory: src-checkout
+        run: npm run docs:check
+      - working-directory: src-checkout
         run: npm test
       - working-directory: src-checkout
         run: npm run typecheck

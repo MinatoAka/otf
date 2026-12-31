@@ -1,6 +1,11 @@
 import { describe, test } from "node:test"
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
+import * as path from "node:path"
+import { fileURLToPath } from "node:url"
 import plugin from "../src/index.ts"
+
+const OTF_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 
 // Simulasi context plugin V2 secukupnya: setup hanya memakai ctx.tool.hook.
 async function loadPlugin(options: Record<string, unknown> = {}, storageData = new Map<string, unknown>()) {
@@ -131,6 +136,33 @@ describe("wiring plugin V2 (mock ctx)", () => {
     assert.ok(!seen[0].includes("diulang 3×"), seen[0])
     assert.ok(!seen[1].includes("diulang 3×"), seen[1])
     assert.match(seen[2], /diulang 3×/)
+  })
+
+  test("guard loop per-workdir: command sama di repo lain tidak dihitung loop", async () => {
+    const hooks = await loadPlugin()
+    const cmd = "npm run typecheck-xyz-unique"
+    const run = async (id: string, workdir: string) => {
+      await hooks["execute.before"]({ tool: "shell", id, input: { command: cmd, workdir } })
+      const ev: any = {
+        tool: "shell",
+        id,
+        input: { command: cmd, workdir },
+        status: "completed",
+        result: { output: `${id}\n` },
+      }
+      await hooks["execute.after"](ev)
+      return String(ev.result.output)
+    }
+    assert.ok(!(await run("callW1", "/root/builder")).includes("diulang 3×"))
+    assert.ok(!(await run("callW2", "/root/deployer")).includes("diulang 3×"))
+    assert.ok(!(await run("callW3", "/root/builder")).includes("diulang 3×"))
+    assert.match(await run("callW4", "/root/builder"), /diulang 3×/)
+  })
+
+  test("docs/tools.md tidak drift dari skema terdaftar (docs:check)", () => {
+    const script = path.join(OTF_ROOT, "scripts/generate-docs.mjs")
+    const out = execFileSync(process.execPath, [script, "--check"], { cwd: OTF_ROOT, encoding: "utf8", timeout: 120000 })
+    assert.match(out, /mutakhir/)
   })
 
   test("RPC stats mencerminkan kompresi dan emit updated", async () => {

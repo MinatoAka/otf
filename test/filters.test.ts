@@ -107,6 +107,12 @@ describe("disciplineNudge: baca-file via shell & suite-penuh lokal", () => {
     // Prosa dalam kutip yang mengandung "|" tidak boleh jadi segmen suite.
     assert.equal(disciplineNudge('git commit -m "catatan | npm test dulu ya"'), null)
     assert.match(disciplineNudge("echo done; go test ./...") ?? "", /suite penuh lokal/)
+    // Detached ke file .log (pola sah untuk angka hasil-test): tidak dinudge.
+    assert.equal(disciplineNudge("npm test > /tmp/opencode/builder-test.log 2>&1"), null)
+    assert.equal(disciplineNudge("go test ./... >> suite.log"), null)
+    // Redirect stderr saja / ke non-.log bukan detached: tetap dinudge.
+    assert.match(disciplineNudge("npm test 2>&1") ?? "", /suite penuh lokal/)
+    assert.match(disciplineNudge("npm test > out.txt") ?? "", /suite penuh lokal/)
     // Badan heredoc & string kutip berisi pola suite secara harfiah: bukan invocation.
     assert.equal(disciplineNudge("cat >> docs.md <<'EOF'\njalankan go test ./... sekarang\nEOF"), null)
     assert.equal(disciplineNudge("echo 'npm test itu berat'"), null)
@@ -116,6 +122,7 @@ describe("disciplineNudge: baca-file via shell & suite-penuh lokal", () => {
     assert.match(disciplineNudge("git status --short && git log -1") ?? "", /satu perintah per panggilan/)
     assert.match(disciplineNudge("cd /root/otf && npm run typecheck") ?? "", /satu perintah per panggilan|workdir/)
     assert.match(disciplineNudge("gh run watch 123 --exit-status") ?? "", /deployer_ci_status/)
+    assert.match(disciplineNudge("gh run watch 123 --exit-status") ?? "", /directory/)
     assert.match(disciplineNudge("gh release view v1.0.0") ?? "", /deployer_github_release/)
     assert.match(disciplineNudge("tmux capture-pane -t sm -p") ?? "", /builder_tui_capture/)
     assert.match(disciplineNudge("grep -rn TODO src --include='*.ts'") ?? "", /tool grep\/glob/)

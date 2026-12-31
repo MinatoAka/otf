@@ -260,6 +260,9 @@ export function extractCommand(input: unknown): string {
 //    read) atau `sed` cetak-rentang tanpa -i;
 //  - suite penuh lokal: segmen mana pun `go test ./...` (tanpa -run),
 //    `npm|pnpm|yarn|bun test`, `pytest`/`cargo test` polos tanpa target.
+//    Pengecualian: suite yang outputnya dialihkan ke file `.log`
+//    (pola detached yang disahkan AGENTS repo untuk angka
+//    docs/hasil-test) tidak ditandai.
 // Bentuk terarah (path/filter/nama test eksplisit) tidak ditandai.
 // Buang badan heredoc dan isi kutip sebelum pemindaian pola: teks
 // dokumentasi/pesan commit yang memuat pola suite secara harfiah
@@ -322,10 +325,14 @@ export function disciplineNudge(command: string): string | null {
     return false
   }
   if (suiteSegments.some(isFullSuite)) {
+    // Detached ke file .log: output dijauhkan dari konteks secara
+    // sadar (angka hasil-test / tahan restart) — bukan suite mentah
+    // yang dibaca langsung. `2>&1` saja tidak termasuk.
+    if (/(?:^|\s)>{1,2}\s*[^\s|&;]+\.log\b/.test(c)) return null
     return "△ disiplin: suite penuh lokal itu berat — pakai builder_test_cmd (ringkasan terstruktur) atau CI; lokal cukup test terarah"
   }
   if (/^gh\s+(run|release)\s/.test(first)) {
-    return "△ disiplin: status & release GitHub lewat deployer_ci_status/ci_wait dan deployer_github_release, bukan gh mentah"
+    return "△ disiplin: status & release GitHub lewat deployer_ci_status/ci_wait dan deployer_github_release, bukan gh mentah (untuk repo lain dari root sesi, pakai parameter directory)"
   }
   if (/^tmux\s+(capture-pane|send-keys|new-session)\b/.test(first)) {
     return "△ disiplin: sesi TUI lewat builder_tui_capture/keys/studio, bukan tmux mentah"

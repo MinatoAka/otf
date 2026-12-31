@@ -612,3 +612,30 @@ Suite: tests 91, suites 24, pass 91, fail 0 (duration_ms
 
 Suite: tests 94, suites 25, pass 94, fail 0 (duration_ms
 8857.805049 lokal, log suite penuh detached); typecheck bersih.
+
+### v0.13.0 — nudge disesuaikan (directory/detached/per-workdir) + docs auto-generate (2026-12-31)
+
+- Nudge `gh` kini menyebut parameter `directory` deployer untuk
+  repo lain dari root sesi (deployer v0.20.2 menerima directory
+  target; tanpa hint itu saran nudge tidak bisa diikuti dari
+  sesi workspace multi-repo).
+- Nudge suite penuh tidak lagi menyambar suite yang outputnya
+  dialihkan ke file `.log` — pola detached yang disahkan AGENTS
+  repo untuk angka `docs/hasil-test.md`. Redirect stderr saja
+  atau ke non-`.log` tetap dinudge; badan heredoc/kutip tetap
+  tidak pernah memicu (tes false-positive lama hijau).
+- RepeatCommandGuard kini per sesi **dan workdir**
+  (`repeatKeyFor(sid, command, workdir)`; V2 dari
+  `event.input.workdir`, V1 best-effort dari args): gerbang sah
+  seperti `npm run typecheck` yang diulang lintas repo bukan
+  lagi terhitung loop.
+- `docs/tools.md` digenerate otomatis dari skema terdaftar
+  (`scripts/generate-docs.mjs`, pola builder v0.36.0):
+  `npm run docs:gen` menulis, `npm run docs:check` + langkah CI
+  + tes penjaga gagal bila drift. Siklus drift terbukti lokal
+  (file dirusak → check exit 1 → regen → hijau).
+- Test baru (2 di plugin.test: guard per-workdir, drift docs;
+  asersi detached+directory di filters.test).
+
+Suite: tests 96, suites 25, pass 96, fail 0 (duration_ms
+12321.608016 lokal, log suite penuh detached); typecheck bersih.
